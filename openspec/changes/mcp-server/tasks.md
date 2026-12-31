@@ -1,0 +1,119 @@
+# Tasks: `mcp-server`
+
+Plan for the proposal in this folder. MCP is the primary input channel; the web
+app is the view. Each milestone ends with something that can be run and checked.
+
+Test-first applies to every task that changes behavior: write the failing test,
+then the code. Runners: `make test-go`, `make test-rls`, `make test-web`.
+
+## M0 — Design decisions (no code)
+
+Decisions are written in `design.md` (D1–D7); requirements in `spec.md`.
+
+- [x] T-01: SDK handler and how a tool reads `TokenInfo` → D1.
+- [x] T-02: OAuth library and token format → D2 (in-house, no library), D3
+      (opaque, hashed).
+- [x] T-03: Consent screen location → D5 (`web/`).
+- [x] T-04: Plan gating → D7 (read free, write paid; caps open, enforcement
+      waits for the payment change).
+- [x] T-04b: Where `save_evaluation` validates → D6 (guards in the API, parse
+      and store in the worker).
+- [x] T-04c: Client registration → D4 (client ID metadata documents; DCR
+      deferred, deprecated in the 2026-07-28 specification).
+- [x] T-05: D1–D6 decided (owner delegated the technical choices, 2026-12-31);
+      `spec.md` written. Open in D7: free caps and prices.
+
+## M1 — Storage
+
+- [ ] T-06: Migration for `oauth_clients` (cache of fetched client metadata
+      documents), `oauth_requests` (pending authorizations, 10 min),
+      `oauth_grants`, `oauth_codes`, `oauth_tokens`. Codes and tokens stored as
+      hashes only; tokens carry the `resource` they were issued for.
+- [ ] T-07: RLS policies for grant and token rows; pgTAP tests proving user A
+      cannot read user B's grants.
+- [ ] T-08: sqlc queries in `db/queries/oauth.sql`; regenerate.
+
+## M2 — Authorization server (`api/internal/mcpauth/`)
+
+- [ ] T-09: Discovery endpoints: authorization server metadata (RFC 8414) and
+      protected resource metadata (RFC 9728).
+- [ ] T-10: Client ID metadata document fetcher with SSRF guards (HTTPS only,
+      no private/loopback/link-local addresses, no redirects, 64 KiB, 5 s),
+      `client_id` equals the URL, cache by HTTP headers. Tests for each guard.
+- [ ] T-11: Authorize endpoint: PKCE S256 required, `resource` required and
+      equal to the MCP URL, exact-match redirect URIs (loopback port ignored),
+      stores the pending request and redirects to the web consent page.
+- [ ] T-12: Consent: `GET /api/oauth/requests/{id}` and `POST .../decision`
+      (web JWT), and the `web/` page listing client name, redirect host and
+      scopes. Depends on T-25.
+- [ ] T-13: Token endpoint: code exchange, 1h access token, refresh rotation,
+      reuse of a rotated refresh token revokes the grant.
+- [ ] T-14: Revocation endpoint.
+- [ ] T-15: Tests: PKCE mismatch, `plain` rejected, unknown redirect URI,
+      wrong or missing `resource`, expired code, reused code, refresh reuse,
+      revoked grant, token for another resource rejected by `/mcp`.
+
+## M3 — MCP endpoint with read tools (`api/internal/mcp/`)
+
+- [ ] T-16: Pin go-sdk v1.9.1 and confirm at that tag the names D1 relies on
+      (`StreamableHTTPOptions.Stateless`, `JSONResponse`,
+      `RequestExtra.TokenInfo`). Mount `/mcp` stateless behind
+      `auth.RequireBearerToken` with an MCP-token authenticator that calls
+      `middleware.SetUserID`, so RLS applies as it does for the web.
+- [ ] T-17: Token separation tests: a web token on `/mcp` returns 401; an MCP
+      token on `/api/*` returns 401.
+- [ ] T-18: Scope check per tool (`career:read`, `career:write`).
+- [ ] T-19: Read tools: `list_jobs`, `get_job`, `get_report`,
+      `list_applications`, `get_profile`, `list_companies`.
+- [ ] T-20: Every read tool result includes the `url` of its web screen, built
+      from the configured web origin. No credential in the URL.
+- [ ] T-21: Tenant isolation test: user A's MCP token never returns user B's
+      data.
+- [ ] T-22: End-to-end against a local stack with a real MCP client.
+
+**First release ends here.** Read-only, so a hostile job posting cannot make the
+client change anything.
+
+## M4 — Connected apps in the web
+
+- [ ] T-23: `GET /api/me/connected-apps` and `DELETE /api/me/connected-apps/{id}`.
+- [ ] T-24: "Connected apps" section in `configuracion`: list grants, revoke.
+- [ ] T-25: Deep links survive sign-in: an unauthenticated visit to a linked
+      page returns to that page after Google sign-in. Runs before T-12, which
+      needs it for the consent page.
+
+## M5 — Write tools
+
+- [ ] T-26: `add_job`, `update_application`, `update_profile`.
+- [ ] T-27: `get_evaluation_brief` (rubric, CV, profile, job text marked
+      untrusted) and `save_evaluation` (validates shape, stores the report with
+      its origin, returns `url`). No server LLM call; tests prove
+      `save_evaluation` does not consume the free evaluation limit and that the
+      server-side evaluate endpoint still does. Per D6: `store-evaluation`
+      worker job reusing the existing parser and repository, plus a migration
+      for the report origin.
+- [ ] T-27b: `trigger_scan`. Same service as the web, input guards unchanged.
+- [ ] T-28: Tool descriptions state which tools spend money or change data.
+- [ ] T-29: CV input over MCP as text (markdown), feeding the existing ingestion.
+
+## M6 — Operations
+
+- [ ] T-30: Rate limits on `/mcp` and the OAuth endpoints.
+- [ ] T-30b: Dynamic client registration behind a flag, only if a client we
+      want to support has no client ID metadata document.
+- [ ] T-31: Audit log of tool calls per user and client.
+- [ ] T-32: Update `README.md`, `ONBOARDING.md` and `CLAUDE.md` (new packages,
+      env vars, how to connect a client).
+
+## Later, separate changes
+
+- Structured CV and public profile API (so `blog-cv` reads from the SaaS).
+- Site templates and blog drafts from article digests.
+- Reasoning modes from the CLI (`contacto`, `deep`, `interview-prep`,
+  `ofertas`) as MCP prompts over the read tools, not as new screens.
+
+## Order and dependencies
+
+M0 → M1 → M2 → M3 is strictly sequential. M4 can run alongside M3. M5 starts
+only after M3 has been used against real clients. M2 and M3 touch auth and
+permissions: each gets its own commit and an independent review.
