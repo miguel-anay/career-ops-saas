@@ -175,3 +175,9 @@ permissions: each gets its own commit and an independent review.
   never been applied outside this branch; a database that already ran an
   earlier 009 must re-apply `db/oauth_functions.sql`. Purge is unbatched
   (fine at this size, revisit in M6).
+- L13 (2026-12-31): PR #70 opened. CI `rls-tests` failed 3 assertions that
+  passed locally: `make test-rls` re-runs every migration, and 001's
+  `GRANT ... ON ALL TABLES` gave `app_user` write access to `oauth_tokens`
+  after 009 had run. Reproduced in a throwaway database; 009 now revokes
+  everything on the OAuth tables before granting, so re-running in order
+  restores the intended privileges.

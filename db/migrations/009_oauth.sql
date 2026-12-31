@@ -97,6 +97,10 @@ CREATE POLICY tenant_oauth_tokens ON oauth_tokens
   USING      (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)
   WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid);
 
+-- Start from nothing: 001 grants app_user every privilege on ALL tables, so
+-- re-running it after this migration (as `make test-rls` does) would hand a
+-- tenant session write access to tokens. Re-running this file takes it back.
+REVOKE ALL ON oauth_clients, oauth_requests, oauth_grants, oauth_codes, oauth_tokens FROM app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON oauth_clients, oauth_requests TO app_user;
 GRANT SELECT, INSERT, UPDATE         ON oauth_grants                  TO app_user;
 GRANT SELECT, INSERT                 ON oauth_codes                   TO app_user;
