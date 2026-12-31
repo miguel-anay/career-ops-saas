@@ -3,6 +3,7 @@
 import { Suspense, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { storeTokens } from '@/lib/auth'
+import { consumeReturnTo } from '@/lib/return-to'
 
 function CallbackHandler() {
   const router = useRouter()
@@ -14,7 +15,7 @@ function CallbackHandler() {
 
     if (accessToken && refreshToken) {
       storeTokens(accessToken, refreshToken)
-      router.replace('/')
+      router.replace(consumeReturnTo() ?? '/')
     } else {
       router.replace('/login')
     }

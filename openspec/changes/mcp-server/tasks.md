@@ -43,7 +43,7 @@ Decisions are written in `design.md` (D1–D7); requirements in `spec.md`.
 - [x] T-11: Authorize endpoint: PKCE S256 required, `resource` required and
       equal to the MCP URL, exact-match redirect URIs (loopback port ignored),
       stores the pending request and redirects to the web consent page.
-- [ ] T-12 (API done, `web/` page pending): Consent: `GET /api/oauth/requests/{id}` and `POST .../decision`
+- [x] T-12: Consent: `GET /api/oauth/requests/{id}` and `POST .../decision`
       (web JWT), and the `web/` page listing client name, redirect host and
       scopes. Depends on T-25.
 - [x] T-13: Token endpoint: code exchange, 1h access token, refresh rotation,
@@ -81,9 +81,9 @@ client change anything.
 
 ## M4 — Connected apps in the web
 
-- [ ] T-23: `GET /api/me/connected-apps` and `DELETE /api/me/connected-apps/{id}`.
-- [ ] T-24: "Connected apps" section in `configuracion`: list grants, revoke.
-- [ ] T-25: Deep links survive sign-in: an unauthenticated visit to a linked
+- [x] T-23: `GET /api/me/connected-apps` and `DELETE /api/me/connected-apps/{id}`.
+- [x] T-24: "Connected apps" section in `configuracion`: list grants, revoke.
+- [x] T-25: Deep links survive sign-in: an unauthenticated visit to a linked
       page returns to that page after Google sign-in. Runs before T-12, which
       needs it for the consent page.
 
@@ -152,3 +152,11 @@ permissions: each gets its own commit and an independent review.
   scope is missing answers with a tool error naming the scope, not HTTP 403,
   because the scope is known only after the JSON-RPC body is read. The
   endpoint itself requires `career:read` and answers 403 without it.
+- L11 (2026-12-31): M4 done in `web/`. Route: inline. Consent page at
+  `/oauth/consent` (T-12 web half), "Aplicaciones conectadas" in
+  `configuracion` (T-24), and return-to-page after sign-in via
+  `lib/return-to.ts` (T-25), which accepts same-origin paths only. Web suite:
+  17 files, 90 tests. `tsc` reports one error that predates this work
+  (`EmailIngestButtons.test.tsx`). Not checked in a browser: no Google
+  credentials are available to this session, so the sign-in round trip was
+  exercised only through component tests.

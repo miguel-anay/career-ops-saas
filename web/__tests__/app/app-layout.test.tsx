@@ -31,6 +31,18 @@ describe('AppLayout auth guard', () => {
     })
   })
 
+  it('remembers the page a signed-out visitor was heading to', async () => {
+    mockIsAuthenticated.mockReturnValue(false)
+    sessionStorage.clear()
+    window.history.pushState({}, '', '/jobs/123?tab=report')
+    render(<AppLayout><div>protected</div></AppLayout>)
+    await waitFor(() => {
+      expect(mockRouter.replace).toHaveBeenCalledWith('/login')
+    })
+    expect(sessionStorage.getItem('return_to')).toBe('/jobs/123?tab=report')
+    window.history.pushState({}, '', '/')
+  })
+
   it('does not redirect when authenticated', async () => {
     mockIsAuthenticated.mockReturnValue(true)
     render(<AppLayout><div>protected</div></AppLayout>)

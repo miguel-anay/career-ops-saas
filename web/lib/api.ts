@@ -1,4 +1,5 @@
 import { getAccessToken, getRefreshToken, storeTokens, clearTokens } from './auth'
+import { currentPath, rememberReturnTo } from './return-to'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080'
 
@@ -69,6 +70,8 @@ async function request<T>(
     }
     // Redirect to login on second 401
     if (typeof window !== 'undefined') {
+      // The session expired mid-visit: come back here after signing in again.
+      rememberReturnTo(currentPath())
       window.location.href = '/login'
     }
     throw new Error('Unauthorized — redirecting to login')
