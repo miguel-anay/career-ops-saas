@@ -264,6 +264,62 @@ type Job struct {
 	CreatedAt      time.Time             `json:"created_at"`
 }
 
+type OauthClient struct {
+	ClientID     string          `json:"client_id"`
+	ClientName   string          `json:"client_name"`
+	RedirectUris json.RawMessage `json:"redirect_uris"`
+	FetchedAt    time.Time       `json:"fetched_at"`
+	ExpiresAt    time.Time       `json:"expires_at"`
+}
+
+type OauthCode struct {
+	CodeHash      []byte       `json:"code_hash"`
+	GrantID       uuid.UUID    `json:"grant_id"`
+	UserID        uuid.UUID    `json:"user_id"`
+	ClientID      string       `json:"client_id"`
+	RedirectUri   string       `json:"redirect_uri"`
+	CodeChallenge string       `json:"code_challenge"`
+	CreatedAt     time.Time    `json:"created_at"`
+	ExpiresAt     time.Time    `json:"expires_at"`
+	UsedAt        sql.NullTime `json:"used_at"`
+}
+
+type OauthGrant struct {
+	ID         uuid.UUID    `json:"id"`
+	UserID     uuid.UUID    `json:"user_id"`
+	ClientID   string       `json:"client_id"`
+	ClientName string       `json:"client_name"`
+	Scope      string       `json:"scope"`
+	Resource   string       `json:"resource"`
+	CreatedAt  time.Time    `json:"created_at"`
+	LastUsedAt sql.NullTime `json:"last_used_at"`
+	RevokedAt  sql.NullTime `json:"revoked_at"`
+}
+
+type OauthRequest struct {
+	ID            uuid.UUID     `json:"id"`
+	ClientID      string        `json:"client_id"`
+	RedirectUri   string        `json:"redirect_uri"`
+	Scope         string        `json:"scope"`
+	State         string        `json:"state"`
+	CodeChallenge string        `json:"code_challenge"`
+	Resource      string        `json:"resource"`
+	UserID        uuid.NullUUID `json:"user_id"`
+	CreatedAt     time.Time     `json:"created_at"`
+	ExpiresAt     time.Time     `json:"expires_at"`
+	DecidedAt     sql.NullTime  `json:"decided_at"`
+}
+
+type OauthToken struct {
+	TokenHash []byte       `json:"token_hash"`
+	GrantID   uuid.UUID    `json:"grant_id"`
+	UserID    uuid.UUID    `json:"user_id"`
+	Kind      string       `json:"kind"`
+	CreatedAt time.Time    `json:"created_at"`
+	ExpiresAt time.Time    `json:"expires_at"`
+	RotatedAt sql.NullTime `json:"rotated_at"`
+}
+
 type ProfileEdit struct {
 	ID         uuid.UUID             `json:"id"`
 	UserID     uuid.UUID             `json:"user_id"`

@@ -213,3 +213,68 @@ CREATE TABLE article_digests (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_article_digests_user ON article_digests(user_id, created_at DESC);
+
+-- OAuth 2.1 authorization server storage for the MCP endpoint (mcp-server).
+-- oauth_clients and oauth_requests hold no tenant data; grants, codes and
+-- tokens are tenant rows. Codes and tokens are stored as SHA-256 hashes.
+-- Functions live in db/oauth_functions.sql.
+CREATE TABLE oauth_clients (
+  client_id     text        PRIMARY KEY,
+  client_name   text        NOT NULL,
+  redirect_uris jsonb       NOT NULL CHECK (jsonb_typeof(redirect_uris) = 'array'),
+  fetched_at    timestamptz NOT NULL DEFAULT now(),
+  expires_at    timestamptz NOT NULL
+);
+
+CREATE TABLE oauth_requests (
+  id             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id      text        NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+  redirect_uri   text        NOT NULL,
+  scope          text        NOT NULL,
+  state          text        NOT NULL DEFAULT '',
+  code_challenge text        NOT NULL,
+  resource       text        NOT NULL,
+  user_id        uuid        REFERENCES users(id) ON DELETE CASCADE,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  expires_at     timestamptz NOT NULL,
+  decided_at     timestamptz
+);
+CREATE INDEX idx_oauth_requests_expires ON oauth_requests(expires_at);
+
+CREATE TABLE oauth_grants (
+  id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_id    text        NOT NULL,
+  client_name  text        NOT NULL,
+  scope        text        NOT NULL,
+  resource     text        NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  revoked_at   timestamptz
+);
+CREATE INDEX idx_oauth_grants_user ON oauth_grants(user_id, created_at DESC);
+
+CREATE TABLE oauth_codes (
+  code_hash      bytea       PRIMARY KEY CHECK (octet_length(code_hash) = 32),
+  grant_id       uuid        NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  user_id        uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_id      text        NOT NULL,
+  redirect_uri   text        NOT NULL,
+  code_challenge text        NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  expires_at     timestamptz NOT NULL,
+  used_at        timestamptz
+);
+
+CREATE TABLE oauth_tokens (
+  token_hash bytea       PRIMARY KEY CHECK (octet_length(token_hash) = 32),
+  grant_id   uuid        NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  user_id    uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       text        NOT NULL CHECK (kind IN ('access','refresh')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  -- Set when a refresh token has been exchanged for a new pair. A rotated
+  -- token presented again is reuse and revokes the grant.
+  rotated_at timestamptz
+);
+CREATE INDEX idx_oauth_tokens_grant ON oauth_tokens(grant_id);

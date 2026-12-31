@@ -88,3 +88,23 @@ CREATE POLICY tenant_profile_edits ON profile_edits
 CREATE POLICY tenant_article_digests ON article_digests
   USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)
   WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid);
+
+-- OAuth tenant tables (mcp-server, migration 009)
+ALTER TABLE oauth_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oauth_grants FORCE  ROW LEVEL SECURITY;
+ALTER TABLE oauth_codes  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oauth_codes  FORCE  ROW LEVEL SECURITY;
+ALTER TABLE oauth_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oauth_tokens FORCE  ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_oauth_grants ON oauth_grants
+  USING      (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)
+  WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid);
+
+CREATE POLICY tenant_oauth_codes ON oauth_codes
+  USING      (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)
+  WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid);
+
+CREATE POLICY tenant_oauth_tokens ON oauth_tokens
+  USING      (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)
+  WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid);
