@@ -20,6 +20,7 @@ import (
 	"github.com/miguel-anay/career-ops-saas/api/internal/emailingest"
 	"github.com/miguel-anay/career-ops-saas/api/internal/evaluate"
 	"github.com/miguel-anay/career-ops-saas/api/internal/jobs"
+	"github.com/miguel-anay/career-ops-saas/api/internal/mcpauth"
 	"github.com/miguel-anay/career-ops-saas/api/internal/middleware"
 	"github.com/miguel-anay/career-ops-saas/api/internal/platform"
 	"github.com/miguel-anay/career-ops-saas/api/internal/profile"
@@ -89,9 +90,19 @@ func main() {
 		r.Get("/auth/google/gmail/callback", authHandler.HandleGmailOAuthCallback)
 	})
 
+	// mcp-server: OAuth 2.1 authorization server for the MCP endpoint.
+	// Discovery, authorize and token carry no web session; the consent
+	// backend and connected apps are mounted in the /api group below.
+	mcpAuthCfg := mcpauth.NewConfig(cfg.PublicURL, cfg.WebOrigin)
+	mcpAuthStore := mcpauth.NewStore(pool, mcpAuthCfg)
+	mcpAuthHandler := mcpauth.NewHandler(mcpAuthCfg, mcpAuthStore, mcpauth.NewFetcher())
+	mcpAuthHandler.RegisterPublicRoutes(r)
+
 	// 7. Mount /api routes with auth + tenant middleware.
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.Authenticator(cfg.JWTSecret))
+
+		mcpAuthHandler.RegisterWebRoutes(r)
 
 		r.Get("/api/health", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

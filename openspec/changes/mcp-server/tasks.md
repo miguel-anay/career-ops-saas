@@ -35,21 +35,23 @@ Decisions are written in `design.md` (D1–D7); requirements in `spec.md`.
 
 ## M2 — Authorization server (`api/internal/mcpauth/`)
 
-- [ ] T-09: Discovery endpoints: authorization server metadata (RFC 8414) and
+- [x] T-09: Discovery endpoints: authorization server metadata (RFC 8414) and
       protected resource metadata (RFC 9728).
-- [ ] T-10: Client ID metadata document fetcher with SSRF guards (HTTPS only,
+- [x] T-10: Client ID metadata document fetcher with SSRF guards (HTTPS only,
       no private/loopback/link-local addresses, no redirects, 64 KiB, 5 s),
       `client_id` equals the URL, cache by HTTP headers. Tests for each guard.
-- [ ] T-11: Authorize endpoint: PKCE S256 required, `resource` required and
+- [x] T-11: Authorize endpoint: PKCE S256 required, `resource` required and
       equal to the MCP URL, exact-match redirect URIs (loopback port ignored),
       stores the pending request and redirects to the web consent page.
-- [ ] T-12: Consent: `GET /api/oauth/requests/{id}` and `POST .../decision`
+- [ ] T-12 (API done, `web/` page pending): Consent: `GET /api/oauth/requests/{id}` and `POST .../decision`
       (web JWT), and the `web/` page listing client name, redirect host and
       scopes. Depends on T-25.
-- [ ] T-13: Token endpoint: code exchange, 1h access token, refresh rotation,
+- [x] T-13: Token endpoint: code exchange, 1h access token, refresh rotation,
       reuse of a rotated refresh token revokes the grant.
-- [ ] T-14: Revocation endpoint.
-- [ ] T-15: Tests: PKCE mismatch, `plain` rejected, unknown redirect URI,
+- [x] T-14: Revocation: `DELETE /api/me/connected-apps/{id}` (web session). A
+      client-facing RFC 7009 `/oauth/revoke` endpoint is not built; add it if a
+      client needs to sign itself out.
+- [x] T-15: Tests: PKCE mismatch, `plain` rejected, unknown redirect URI,
       wrong or missing `resource`, expired code, reused code, refresh reuse,
       revoked grant, token for another resource rejected by `/mcp`.
 
@@ -117,3 +119,14 @@ client change anything.
 M0 → M1 → M2 → M3 is strictly sequential. M4 can run alongside M3. M5 starts
 only after M3 has been used against real clients. M2 and M3 touch auth and
 permissions: each gets its own commit and an independent review.
+- L8 (2026-12-31): M2 API done in `api/internal/mcpauth/`. Route: inline.
+  52 tests pass with `TEST_DATABASE_URL` set (the flow tests skip without it).
+  Mutation checks: accepting `plain` PKCE, skipping the audience check, the
+  redirect check or the address guard each fail a test. The first version of
+  the address-guard test passed without the guard (TLS failed first); fixed.
+  The token-prefix check is defence in depth only: removing it changes no
+  observable behaviour, since an unknown hash is rejected anyway.
+  Deviation from R12: the token endpoint accepts a request without `resource`
+  and applies the grant's own, because whether Claude sends it there is
+  unverified; a different `resource` is refused.
+  New optional env var `PUBLIC_URL` (defaults to `http://localhost:<PORT>`).
