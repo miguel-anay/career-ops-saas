@@ -1,4 +1,4 @@
-.PHONY: test test-go test-worker test-web test-rls test-all pgboss-install
+.PHONY: test test-go test-go-db test-worker test-web test-rls test-all pgboss-install
 
 # Provision the pg-boss v10 queue schema (admin-side) and grant the runtime
 # role (app_user) the DML it needs. Run ONCE per environment before starting
@@ -11,6 +11,11 @@ pgboss-install:
 
 test-go:
 	cd api && go test ./... -count=1
+
+# Go tests including the database-backed ones (RLS and OAuth flow tests skip
+# without TEST_DATABASE_URL). Needs a database with all migrations applied.
+test-go-db:
+	cd api && TEST_DATABASE_URL="$${TEST_DATABASE_URL:-postgres://app_user:app_pw@localhost:5432/careerops?sslmode=disable}" go test ./... -count=1
 
 test-worker:
 	cd worker && npm test

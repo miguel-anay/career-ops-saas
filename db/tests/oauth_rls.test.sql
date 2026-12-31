@@ -9,7 +9,7 @@
 -- with reuse detection, and immediate revocation.
 
 BEGIN;
-SELECT plan(33);
+SELECT plan(39);
 
 CREATE FUNCTION pg_temp.h(t text) RETURNS bytea LANGUAGE sql AS
   $$ SELECT sha256(convert_to(t, 'UTF8')) $$;
@@ -35,11 +35,13 @@ CREATE FUNCTION pg_temp.exchange(p_code text, p_tag text,
   p_client text DEFAULT 'https://client.test/meta',
   p_redirect text DEFAULT 'https://client.test/cb',
   p_challenge text DEFAULT 'challenge',
-  p_resource text DEFAULT 'https://api.test/mcp')
+  p_resource text DEFAULT 'https://api.test/mcp',
+  p_access_ttl interval DEFAULT '1 hour',
+  p_refresh_ttl interval DEFAULT '30 days')
 RETURNS text LANGUAGE sql AS $$
   SELECT status FROM oauth_exchange_code(pg_temp.h(p_code), p_client, p_redirect,
     p_challenge, p_resource, pg_temp.h('access-' || p_tag), pg_temp.h('refresh-' || p_tag),
-    interval '1 hour', interval '30 days')
+    p_access_ttl, p_refresh_ttl)
 $$;
 
 CREATE FUNCTION pg_temp.rotate(p_old text, p_new text,
@@ -136,6 +138,22 @@ SELECT is(pg_temp.exchange('code-resource', 'x1', p_resource => 'https://api.tes
 SELECT pg_temp.seed('code-expired', interval '-1 second');
 SELECT is(pg_temp.exchange('code-expired', 'e1'), 'invalid', 'an expired code is rejected');
 SELECT is(pg_temp.exchange('code-unknown', 'u1'), 'invalid', 'an unknown code is rejected');
+
+-- OAuth 2.1: redirect_uri may be omitted at the token endpoint.
+SELECT pg_temp.seed('code-noredirect');
+SELECT is(pg_temp.exchange('code-noredirect', 'n1', p_redirect => NULL), 'ok',
+  'the redirect URI is optional at the token endpoint');
+
+-- Expiry of tokens, not only of codes.
+SELECT pg_temp.seed('code-shortaccess');
+SELECT is(pg_temp.exchange('code-shortaccess', 'sa', p_access_ttl => interval '-1 second'), 'ok',
+  'a pair with an already-expired access token can be issued for the test');
+SELECT is(pg_temp.live('sa'), 0, 'an expired access token does not verify');
+SELECT pg_temp.seed('code-shortrefresh');
+SELECT is(pg_temp.exchange('code-shortrefresh', 'sr', p_refresh_ttl => interval '-1 second'), 'ok',
+  'a pair with an already-expired refresh token can be issued for the test');
+SELECT is(pg_temp.rotate('sr', 'sr2'), 'invalid', 'an expired refresh token cannot be used');
+SELECT is(pg_temp.live('sr'), 1, 'an expired refresh token is not treated as reuse: the grant survives');
 
 -- R16: revocation by the owner takes effect at once.
 SELECT set_config('test.grant_2', pg_temp.seed('code-2')::text, false);

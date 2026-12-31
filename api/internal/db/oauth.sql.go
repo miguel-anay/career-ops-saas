@@ -60,19 +60,6 @@ func (q *Queries) DecideOAuthRequest(ctx context.Context, arg DecideOAuthRequest
 	return result.RowsAffected()
 }
 
-const deleteExpiredOAuthRequests = `-- name: DeleteExpiredOAuthRequests :execrows
-DELETE FROM oauth_requests
-WHERE expires_at < now() - interval '1 hour'
-`
-
-func (q *Queries) DeleteExpiredOAuthRequests(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteExpiredOAuthRequests)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const getOAuthClient = `-- name: GetOAuthClient :one
 SELECT client_id, client_name, redirect_uris, fetched_at, expires_at FROM oauth_clients
 WHERE client_id = $1
@@ -229,11 +216,14 @@ func (q *Queries) InsertOAuthRequest(ctx context.Context, arg InsertOAuthRequest
 }
 
 const listActiveOAuthGrantsByUser = `-- name: ListActiveOAuthGrantsByUser :many
-SELECT id, user_id, client_id, client_name, scope, resource, created_at, last_used_at, revoked_at FROM oauth_grants
-WHERE user_id = $1 AND revoked_at IS NULL
-ORDER BY created_at DESC
+SELECT g.id, g.user_id, g.client_id, g.client_name, g.scope, g.resource, g.created_at, g.last_used_at, g.revoked_at FROM oauth_grants g
+WHERE g.user_id = $1 AND g.revoked_at IS NULL
+  AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id)
+ORDER BY g.created_at DESC
 `
 
+// A grant whose code was never exchanged has no tokens and connects nothing,
+// so it is not listed.
 func (q *Queries) ListActiveOAuthGrantsByUser(ctx context.Context, userID uuid.UUID) ([]OauthGrant, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveOAuthGrantsByUser, userID)
 	if err != nil {

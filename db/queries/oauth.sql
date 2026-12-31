@@ -42,10 +42,6 @@ WHERE id = $1
   AND decided_at IS NULL
   AND expires_at > now();
 
--- name: DeleteExpiredOAuthRequests :execrows
-DELETE FROM oauth_requests
-WHERE expires_at < now() - interval '1 hour';
-
 -- name: InsertOAuthGrant :one
 INSERT INTO oauth_grants (user_id, client_id, client_name, scope, resource)
 VALUES ($1, $2, $3, $4, $5)
@@ -59,6 +55,9 @@ INSERT INTO oauth_codes (
 );
 
 -- name: ListActiveOAuthGrantsByUser :many
-SELECT * FROM oauth_grants
-WHERE user_id = $1 AND revoked_at IS NULL
-ORDER BY created_at DESC;
+-- A grant whose code was never exchanged has no tokens and connects nothing,
+-- so it is not listed.
+SELECT g.* FROM oauth_grants g
+WHERE g.user_id = $1 AND g.revoked_at IS NULL
+  AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id = g.id)
+ORDER BY g.created_at DESC;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -27,10 +28,21 @@ type Handler struct {
 	cfg     Config
 	store   *Store
 	fetcher ClientFetcher
+	logger  *slog.Logger
 }
 
-func NewHandler(cfg Config, store *Store, fetcher ClientFetcher) *Handler {
-	return &Handler{cfg: cfg, store: store, fetcher: fetcher}
+// NewHandler builds the handler. A nil logger discards.
+func NewHandler(cfg Config, store *Store, fetcher ClientFetcher, logger *slog.Logger) *Handler {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Handler{cfg: cfg, store: store, fetcher: fetcher, logger: logger}
+}
+
+// internalError logs the cause of a failure the client only sees as a
+// generic error. Token and code values never reach the log.
+func (h *Handler) internalError(r *http.Request, op string, err error) {
+	h.logger.ErrorContext(r.Context(), "mcpauth: internal error", "op", op, "error", err)
 }
 
 // RegisterPublicRoutes mounts the endpoints that carry no web session:
@@ -119,6 +131,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "This application could not be identified: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		h.internalError(r, "authorize.resolve_client", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -142,6 +155,12 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_request", "PKCE with code_challenge_method=S256 is required")
 		return
 	}
+	// An S256 challenge is 43 characters; RFC 7636 allows up to 128. state is
+	// opaque to us and only echoed back, so it just needs a bound.
+	if len(q.Get("code_challenge")) > 128 || len(q.Get("state")) > 512 {
+		fail("invalid_request", "code_challenge or state is too long")
+		return
+	}
 	if q.Get("resource") != h.cfg.Resource {
 		fail("invalid_target", "resource must be "+h.cfg.Resource)
 		return
@@ -161,6 +180,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		Resource:      h.cfg.Resource,
 	})
 	if err != nil {
+		h.internalError(r, "authorize.create_request", err)
 		fail("server_error", "could not start the authorization")
 		return
 	}
@@ -194,6 +214,7 @@ func (h *Handler) GetRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		h.internalError(r, "consent.open_request", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 		return
 	}
@@ -217,18 +238,20 @@ func (h *Handler) Decide(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A pointer, so that a missing or misspelled field is a 400 and not a
+	// silent, irreversible denial.
 	var body struct {
-		Approve bool `json:"approve"`
+		Approve *bool `json:"approve"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.Approve == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `body must be {"approve": true} or {"approve": false}`})
 		return
 	}
 
 	var req db.OauthRequest
 	var err error
 	params := map[string]string{"iss": h.cfg.Issuer}
-	if body.Approve {
+	if *body.Approve {
 		var code string
 		req, code, err = h.store.Approve(r.Context(), id, userID)
 		params["code"] = code
@@ -241,6 +264,7 @@ func (h *Handler) Decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		h.internalError(r, "consent.decide", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 		return
 	}
@@ -282,8 +306,8 @@ func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch f.Get("grant_type") {
 	case "authorization_code":
-		if f.Get("code") == "" || f.Get("redirect_uri") == "" || f.Get("code_verifier") == "" {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "code, redirect_uri and code_verifier are required")
+		if f.Get("code") == "" || f.Get("code_verifier") == "" {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "code and code_verifier are required")
 			return
 		}
 		pair, err = h.store.ExchangeCode(r.Context(), f.Get("code"), f.Get("client_id"),
@@ -303,6 +327,7 @@ func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		h.internalError(r, "token."+f.Get("grant_type"), err)
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not issue tokens")
 		return
 	}
@@ -324,6 +349,7 @@ func (h *Handler) ListConnectedApps(w http.ResponseWriter, r *http.Request) {
 	}
 	grants, err := h.store.ListGrants(r.Context(), userID)
 	if err != nil {
+		h.internalError(r, "connected_apps.list", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 		return
 	}
@@ -356,6 +382,7 @@ func (h *Handler) RevokeConnectedApp(w http.ResponseWriter, r *http.Request) {
 	}
 	revoked, err := h.store.RevokeGrant(r.Context(), userID, id)
 	if err != nil {
+		h.internalError(r, "connected_apps.revoke", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 		return
 	}

@@ -57,6 +57,7 @@ func TestRedirectAllowed(t *testing.T) {
 		{"http://client.test/cb", false},
 		{"http://localhost:3118/callback", true},
 		{"http://127.0.0.1:50000/callback", true},
+		{"http://[::1]:3118/callback", false}, // not registered for this client
 		{"http://localhost:3118/other", false},
 		{"http://localhost.evil.test:3118/callback", false},
 		{"https://localhost:3118/callback", false},
@@ -68,6 +69,20 @@ func TestRedirectAllowed(t *testing.T) {
 	for _, c := range cases {
 		require.Equal(t, c.want, redirectAllowed(registered, c.uri), c.uri)
 	}
+}
+
+func TestRedirectAllowed_IPv6Loopback(t *testing.T) {
+	registered := []string{"http://[::1]/callback"}
+	require.True(t, validRedirectURI(registered[0]))
+	require.True(t, redirectAllowed(registered, "http://[::1]:4000/callback"))
+	require.False(t, redirectAllowed(registered, "http://localhost:4000/callback"))
+	require.False(t, redirectAllowed(registered, "http://[::2]:4000/callback"))
+}
+
+func TestURILengthIsBounded(t *testing.T) {
+	long := "https://client.test/" + strings.Repeat("a", maxURILength)
+	require.False(t, validRedirectURI(long))
+	require.False(t, validClientID(long))
 }
 
 func TestRedirectWith_KeepsExistingQuery(t *testing.T) {
@@ -91,22 +106,25 @@ func TestValidClientID(t *testing.T) {
 
 func TestPublicAddr(t *testing.T) {
 	for addr, want := range map[string]bool{
-		"93.184.216.34":   true,
-		"2606:4700::1111": true,
-		"127.0.0.1":       false,
-		"::1":             false,
-		"10.1.2.3":        false,
-		"172.16.0.1":      false,
-		"192.168.1.1":     false,
-		"169.254.169.254": false, // cloud metadata
-		"100.64.0.1":      false,
-		"0.0.0.0":         false,
-		"fd00::1":         false,
-		"fe80::1":         false,
-		"224.0.0.1":       false,
-		"64:ff9b::a00:1":  false,
-		"198.18.0.1":      false,
-		"255.255.255.255": false,
+		"93.184.216.34":    true,
+		"2606:4700::1111":  true,
+		"127.0.0.1":        false,
+		"::1":              false,
+		"10.1.2.3":         false,
+		"172.16.0.1":       false,
+		"192.168.1.1":      false,
+		"169.254.169.254":  false, // cloud metadata
+		"100.64.0.1":       false,
+		"0.0.0.0":          false,
+		"fd00::1":          false,
+		"fe80::1":          false,
+		"224.0.0.1":        false,
+		"64:ff9b::a00:1":   false,
+		"64:ff9b:1::a00:1": false,
+		"2002:a00:1::1":    false, // 6to4 of 10.0.0.1
+		"2001:0:a00:1::1":  false, // Teredo
+		"198.18.0.1":       false,
+		"255.255.255.255":  false,
 	} {
 		require.Equal(t, want, publicAddr(netip.MustParseAddr(addr)), addr)
 	}

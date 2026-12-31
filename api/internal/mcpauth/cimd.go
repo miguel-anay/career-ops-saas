@@ -69,6 +69,9 @@ func newFetcher(allow func(netip.Addr) bool, base *http.Transport) *Fetcher {
 		tr = base.Clone()
 	}
 	tr.Proxy = nil // a proxy would connect on our behalf and bypass Control
+	// One request per client document, to hosts chosen by callers: keeping
+	// those connections open would only accumulate idle sockets.
+	tr.DisableKeepAlives = true
 	tr.DialContext = dialer.DialContext
 	tr.ResponseHeaderTimeout = fetchTimeout
 	return &Fetcher{client: &http.Client{
@@ -101,7 +104,11 @@ var nonPublicBlocks = []netip.Prefix{
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // NAT64, can map to internal IPv4
+	// IPv6 transition prefixes that embed or route to an IPv4 address.
+	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
+	netip.MustParsePrefix("2002::/16"),      // 6to4
+	netip.MustParsePrefix("2001::/32"),      // Teredo
 }
 
 // validClientID reports whether id has the shape of a Client ID Metadata
@@ -111,7 +118,7 @@ func validClientID(id string) bool {
 	if err != nil {
 		return false
 	}
-	return u.Scheme == "https" && u.Host != "" && u.User == nil &&
+	return len(id) <= maxURILength && u.Scheme == "https" && u.Host != "" && u.User == nil &&
 		u.Fragment == "" && u.Path != "" && u.Path != "/"
 }
 

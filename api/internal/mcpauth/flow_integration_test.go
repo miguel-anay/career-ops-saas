@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/miguel-anay/career-ops-saas/api/internal/db"
 	"github.com/miguel-anay/career-ops-saas/api/internal/middleware"
 	"github.com/miguel-anay/career-ops-saas/api/internal/testsupport/rlsdb"
 	"github.com/stretchr/testify/require"
@@ -26,17 +27,30 @@ const (
 	testVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 )
 
-type stubFetcher struct{ err error }
+// stubFetcher stands in for the network. Its zero value serves the default
+// document for an hour; the fields override that.
+type stubFetcher struct {
+	err       error
+	redirects []string
+	ttl       time.Duration
+	calls     *int
+}
 
 func (s stubFetcher) Fetch(_ context.Context, clientID string) (*ClientMetadata, time.Duration, error) {
+	if s.calls != nil {
+		*s.calls++
+	}
 	if s.err != nil {
 		return nil, 0, s.err
 	}
-	return &ClientMetadata{
-		ClientID:     clientID,
-		ClientName:   "Test Client",
-		RedirectURIs: []string{testRedirect, "http://localhost/callback"},
-	}, time.Hour, nil
+	redirects, ttl := s.redirects, s.ttl
+	if redirects == nil {
+		redirects = []string{testRedirect, "http://localhost/callback"}
+	}
+	if ttl == 0 {
+		ttl = time.Hour
+	}
+	return &ClientMetadata{ClientID: clientID, ClientName: "Test Client", RedirectURIs: redirects}, ttl, nil
 }
 
 type env struct {
@@ -56,7 +70,7 @@ func newEnv(t *testing.T) *env {
 	h := rlsdb.New(ctx, t)
 	cfg := NewConfig(testIssuer, testWeb)
 	store := NewStore(h.AppPool, cfg)
-	handler := NewHandler(cfg, store, stubFetcher{})
+	handler := NewHandler(cfg, store, stubFetcher{}, nil)
 
 	r := chi.NewRouter()
 	handler.RegisterPublicRoutes(r)
@@ -263,7 +277,7 @@ func TestAuthorize_LoopbackPortIsIgnored(t *testing.T) {
 func TestAuthorize_UnfetchableClientIsNotRedirected(t *testing.T) {
 	e := newEnv(t)
 	cfg := NewConfig(testIssuer, testWeb)
-	h := NewHandler(cfg, e.store, stubFetcher{err: errors.Join(ErrClientMetadata, errors.New("address is not public"))})
+	h := NewHandler(cfg, e.store, stubFetcher{err: errors.Join(ErrClientMetadata, errors.New("address is not public"))}, nil)
 	r := chi.NewRouter()
 	h.RegisterPublicRoutes(r)
 
@@ -295,6 +309,118 @@ func TestConsent_RequestBelongsToFirstUser(t *testing.T) {
 	e.approve(id, e.userA)
 	rec = e.do(http.MethodPost, "/api/oauth/requests/"+id+"/decision", e.userA, `{"approve":true}`, "application/json")
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestConsent_DecisionNeedsAnExplicitAnswer(t *testing.T) {
+	e := newEnv(t)
+	id := e.startRequest()
+	require.Equal(t, http.StatusOK, e.do(http.MethodGet, "/api/oauth/requests/"+id, e.userA, "", "").Code)
+
+	for _, body := range []string{`{}`, `{"aprove":true}`, `{"approve":null}`, `not json`} {
+		rec := e.do(http.MethodPost, "/api/oauth/requests/"+id+"/decision", e.userA, body, "application/json")
+		require.Equal(t, http.StatusBadRequest, rec.Code, body)
+	}
+	// None of those decided the request: it can still be approved.
+	require.NotEmpty(t, e.approve(id, e.userA).Get("code"))
+}
+
+func TestConsent_ExpiredRequestIsGone(t *testing.T) {
+	e := newEnv(t)
+	id := e.startRequest()
+
+	// The same request seen through a store whose requests are born expired.
+	cfg := NewConfig(testIssuer, testWeb)
+	cfg.RequestTTL = -time.Minute
+	expired := NewStore(e.store.pool, cfg)
+	p := e.authorizeParams()
+	expiredID, err := expired.CreateRequest(context.Background(), db.InsertOAuthRequestParams{
+		ClientID: e.clientID, RedirectUri: testRedirect, Scope: "career:read",
+		CodeChallenge: p.Get("code_challenge"), Resource: testResource,
+	})
+	require.NoError(t, err)
+
+	rec := e.do(http.MethodGet, "/api/oauth/requests/"+expiredID.String(), e.userA, "", "")
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	rec = e.do(http.MethodPost, "/api/oauth/requests/"+expiredID.String()+"/decision", e.userA, `{"approve":true}`, "application/json")
+	require.Equal(t, http.StatusNotFound, rec.Code)
+
+	// The live one is unaffected.
+	require.Equal(t, http.StatusOK, e.do(http.MethodGet, "/api/oauth/requests/"+id, e.userA, "", "").Code)
+}
+
+func TestAuthorize_StaleClientCacheIsRefetched(t *testing.T) {
+	e := newEnv(t)
+	cfg := NewConfig(testIssuer, testWeb)
+	calls := 0
+	authorize := func(f stubFetcher, redirect string) int {
+		f.calls = &calls
+		r := chi.NewRouter()
+		NewHandler(cfg, e.store, f, nil).RegisterPublicRoutes(r)
+		p := e.authorizeParams()
+		p.Set("redirect_uri", redirect)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+p.Encode(), nil))
+		return rec.Code
+	}
+
+	// First fetch caches the document for an hour: the second call is served
+	// from the cache.
+	require.Equal(t, http.StatusFound, authorize(stubFetcher{}, testRedirect))
+	require.Equal(t, http.StatusFound, authorize(stubFetcher{}, testRedirect))
+	require.Equal(t, 1, calls)
+
+	// Once the cached row has expired, the document is fetched again, and a
+	// redirect URI the client has since removed stops being accepted.
+	require.NoError(t, e.store.SaveClient(context.Background(), &ClientMetadata{
+		ClientID: e.clientID, ClientName: "Test Client", RedirectURIs: []string{testRedirect},
+	}, -time.Minute))
+	moved := stubFetcher{redirects: []string{"https://client.test/new-cb"}}
+	require.Equal(t, http.StatusBadRequest, authorize(moved, testRedirect))
+	require.Equal(t, 2, calls)
+	require.Equal(t, http.StatusFound, authorize(moved, "https://client.test/new-cb"))
+	require.Equal(t, 2, calls, "the refetched document is cached again")
+
+	// A stale document is never used when the refetch fails.
+	require.NoError(t, e.store.SaveClient(context.Background(), &ClientMetadata{
+		ClientID: e.clientID, ClientName: "Test Client", RedirectURIs: []string{testRedirect},
+	}, -time.Minute))
+	down := stubFetcher{err: errors.Join(ErrClientMetadata, errors.New("unreachable"))}
+	require.Equal(t, http.StatusBadRequest, authorize(down, testRedirect))
+}
+
+func TestAuthorize_OversizedParametersAreRefused(t *testing.T) {
+	e := newEnv(t)
+	for name, mutate := range map[string]func(url.Values){
+		"state":          func(p url.Values) { p.Set("state", strings.Repeat("s", 513)) },
+		"code_challenge": func(p url.Values) { p.Set("code_challenge", strings.Repeat("c", 129)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := e.authorizeParams()
+			mutate(p)
+			rec := e.authorize(p)
+			require.Equal(t, http.StatusFound, rec.Code)
+			loc, _ := url.Parse(rec.Header().Get("Location"))
+			require.Equal(t, "client.test", loc.Host)
+			require.Equal(t, "invalid_request", loc.Query().Get("error"))
+		})
+	}
+}
+
+func TestConnectedApps_AbandonedAuthorizationIsNotListed(t *testing.T) {
+	e := newEnv(t)
+	// Approved, but the client never exchanged the code.
+	e.approve(e.startRequest(), e.userA)
+	grants, err := e.store.ListGrants(context.Background(), e.userA)
+	require.NoError(t, err)
+	require.Empty(t, grants)
+}
+
+func TestPurgeExpired_RemovesOnlyDeadRows(t *testing.T) {
+	e := newEnv(t)
+	access, _ := e.tokens(e.userA)
+	_, err := e.store.PurgeExpired(context.Background())
+	require.NoError(t, err)
+	require.True(t, e.verifies(access), "live tokens survive a purge")
 }
 
 func TestConsent_Deny(t *testing.T) {
@@ -388,10 +514,12 @@ func TestToken_RequestValidation(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, status)
 	require.Equal(t, "invalid_request", out["error"])
 
-	// None of the refused requests consumed the code; without the resource
-	// parameter the grant's own resource applies.
+	// None of the refused requests consumed the code. Without the resource
+	// parameter the grant's own resource applies, and redirect_uri is
+	// optional at the token endpoint (OAuth 2.1).
 	form = e.codeForm(code)
 	form.Del("resource")
+	form.Del("redirect_uri")
 	status, out = e.token(form)
 	require.Equal(t, http.StatusOK, status, out)
 }
@@ -484,7 +612,7 @@ func TestConnectedApps_ListAndRevoke(t *testing.T) {
 
 func TestMetadata(t *testing.T) {
 	cfg := NewConfig(testIssuer+"/", testWeb)
-	h := NewHandler(cfg, nil, nil)
+	h := NewHandler(cfg, nil, nil, nil)
 	r := chi.NewRouter()
 	h.RegisterPublicRoutes(r)
 

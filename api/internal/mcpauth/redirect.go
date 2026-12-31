@@ -4,12 +4,16 @@ import (
 	"net/url"
 )
 
+// maxURILength bounds every URI this server stores (client ids, redirect
+// URIs), so an unauthenticated caller cannot make rows arbitrarily large.
+const maxURILength = 2048
+
 // validRedirectURI reports whether uri is acceptable as a registered redirect
 // URI: absolute, without fragment or credentials, and either https or http on
 // a loopback host (native clients).
 func validRedirectURI(uri string) bool {
 	u, err := url.Parse(uri)
-	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil {
+	if err != nil || len(uri) > maxURILength || u.Host == "" || u.Fragment != "" || u.User != nil {
 		return false
 	}
 	switch u.Scheme {
@@ -22,13 +26,15 @@ func validRedirectURI(uri string) bool {
 	}
 }
 
+// isLoopbackHost takes a hostname as url.URL.Hostname returns it, so the IPv6
+// loopback arrives without its brackets.
 func isLoopbackHost(host string) bool {
-	return host == "localhost" || host == "127.0.0.1"
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // redirectAllowed reports whether requested matches one of the registered
 // redirect URIs. The match is exact, except that the port is ignored for
-// http://localhost and http://127.0.0.1, because native clients listen on an
+// http on localhost, 127.0.0.1 and [::1], because native clients listen on an
 // ephemeral port (RFC 8252 §7.3).
 func redirectAllowed(registered []string, requested string) bool {
 	if !validRedirectURI(requested) {

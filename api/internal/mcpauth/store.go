@@ -224,13 +224,20 @@ func (s *Store) issue(ctx context.Context, query string, args ...any) (*TokenPai
 }
 
 // ExchangeCode implements the authorization_code grant.
+//
+// redirectURI may be empty: OAuth 2.1 no longer requires it at the token
+// endpoint, and it is compared only when the client sends it.
 func (s *Store) ExchangeCode(ctx context.Context, code, clientID, redirectURI, verifier, resource string) (*TokenPair, error) {
+	var redirect *string
+	if redirectURI != "" {
+		redirect = &redirectURI
+	}
 	return s.issue(ctx,
 		`SELECT status, user_id, grant_id, scope FROM oauth_exchange_code(
 		   $1, $2, $3, $4, $5, $6, $7,
 		   make_interval(secs => $8::double precision),
 		   make_interval(secs => $9::double precision))`,
-		hashSecret(code), clientID, redirectURI, s256(verifier), resource)
+		hashSecret(code), clientID, redirect, s256(verifier), resource)
 }
 
 // Refresh implements the refresh_token grant with rotation.
@@ -266,6 +273,16 @@ func (s *Store) Verify(ctx context.Context, token string) (*Principal, error) {
 	}
 	p.Scopes = strings.Fields(scope)
 	return &p, nil
+}
+
+// PurgeExpired deletes pending requests, codes, tokens and cached client
+// documents that can no longer be used. It returns how many rows went.
+func (s *Store) PurgeExpired(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.pool.QueryRow(ctx, "SELECT oauth_purge_expired()").Scan(&n); err != nil {
+		return 0, fmt.Errorf("purge expired oauth rows: %w", err)
+	}
+	return n, nil
 }
 
 // ListGrants returns the user's active grants, newest first.

@@ -11,7 +11,9 @@
 -- oauth_exchange_code — the authorization_code grant, atomically.
 -- Status: ok | invalid (unknown code, or client / redirect URI / PKCE /
 -- expiry failed) | reused (code already exchanged; the grant is revoked).
--- Any failed attempt on a known code consumes it.
+-- Any failed attempt on a known code consumes it. p_redirect_uri may be NULL:
+-- OAuth 2.1 no longer requires it at the token endpoint, so it is compared
+-- only when the client sends it (PKCE is what binds the code to the client).
 CREATE OR REPLACE FUNCTION oauth_exchange_code(
   p_code_hash      bytea,
   p_client_id      text,
@@ -48,7 +50,7 @@ BEGIN
 
   IF v_code.expires_at <= now()
      OR v_code.client_id      <> p_client_id
-     OR v_code.redirect_uri   <> p_redirect_uri
+     OR (p_redirect_uri IS NOT NULL AND v_code.redirect_uri <> p_redirect_uri)
      OR v_code.code_challenge <> p_code_challenge
      OR v_grant.resource      <> p_resource
      OR v_grant.revoked_at IS NOT NULL THEN
@@ -81,14 +83,24 @@ DECLARE
   v_token oauth_tokens;
   v_grant oauth_grants;
 BEGIN
-  SELECT * INTO v_token FROM oauth_tokens t
-    WHERE t.token_hash = p_refresh_hash AND t.kind = 'refresh' FOR UPDATE;
+  -- Lock order is grant, then token, everywhere (see oauth_revoke_grant), so
+  -- a refresh racing a revocation waits instead of deadlocking.
+  SELECT g.* INTO v_grant FROM oauth_grants g
+    WHERE g.id = (SELECT t.grant_id FROM oauth_tokens t
+                   WHERE t.token_hash = p_refresh_hash AND t.kind = 'refresh')
+    FOR UPDATE;
   IF NOT FOUND THEN
     RETURN QUERY SELECT 'invalid'::text, NULL::uuid, NULL::uuid, NULL::text;
     RETURN;
   END IF;
 
-  SELECT * INTO v_grant FROM oauth_grants g WHERE g.id = v_token.grant_id FOR UPDATE;
+  SELECT * INTO v_token FROM oauth_tokens t
+    WHERE t.token_hash = p_refresh_hash AND t.kind = 'refresh' FOR UPDATE;
+  IF NOT FOUND THEN
+    -- Deleted by a revocation that held the grant lock before us.
+    RETURN QUERY SELECT 'invalid'::text, NULL::uuid, NULL::uuid, NULL::text;
+    RETURN;
+  END IF;
 
   IF v_token.rotated_at IS NOT NULL THEN
     UPDATE oauth_grants g SET revoked_at = now()
@@ -171,12 +183,37 @@ BEGIN
 END;
 $$;
 
+-- oauth_purge_expired — housekeeping, run periodically by the API. Removes
+-- what can no longer be used: expired pending requests, expired codes, and
+-- expired tokens. A rotated refresh token is kept until it expires so that a
+-- replay is still detected as reuse.
+CREATE OR REPLACE FUNCTION oauth_purge_expired()
+RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  v_total bigint := 0;
+  v_n     bigint;
+BEGIN
+  DELETE FROM oauth_requests WHERE expires_at < now() - interval '1 hour';
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_total := v_total + v_n;
+  DELETE FROM oauth_codes WHERE expires_at < now() - interval '1 hour';
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_total := v_total + v_n;
+  DELETE FROM oauth_tokens WHERE expires_at < now() - interval '1 hour';
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_total := v_total + v_n;
+  DELETE FROM oauth_clients WHERE expires_at < now() - interval '30 days';
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_total := v_total + v_n;
+  RETURN v_total;
+END;
+$$;
+
 REVOKE ALL ON FUNCTION oauth_exchange_code(bytea, text, text, text, text, bytea, bytea, interval, interval) FROM PUBLIC;
 REVOKE ALL ON FUNCTION oauth_rotate_refresh(bytea, text, text, bytea, bytea, interval, interval) FROM PUBLIC;
 REVOKE ALL ON FUNCTION oauth_verify_access_token(bytea) FROM PUBLIC;
 REVOKE ALL ON FUNCTION oauth_revoke_grant(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION oauth_purge_expired() FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION oauth_exchange_code(bytea, text, text, text, text, bytea, bytea, interval, interval) TO app_user;
 GRANT EXECUTE ON FUNCTION oauth_rotate_refresh(bytea, text, text, bytea, bytea, interval, interval) TO app_user;
 GRANT EXECUTE ON FUNCTION oauth_verify_access_token(bytea) TO app_user;
 GRANT EXECUTE ON FUNCTION oauth_revoke_grant(uuid) TO app_user;
+GRANT EXECUTE ON FUNCTION oauth_purge_expired() TO app_user;

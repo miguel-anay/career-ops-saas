@@ -95,8 +95,26 @@ func main() {
 	// backend and connected apps are mounted in the /api group below.
 	mcpAuthCfg := mcpauth.NewConfig(cfg.PublicURL, cfg.WebOrigin)
 	mcpAuthStore := mcpauth.NewStore(pool, mcpAuthCfg)
-	mcpAuthHandler := mcpauth.NewHandler(mcpAuthCfg, mcpAuthStore, mcpauth.NewFetcher())
+	mcpAuthHandler := mcpauth.NewHandler(mcpAuthCfg, mcpAuthStore, mcpauth.NewFetcher(), logger)
 	mcpAuthHandler.RegisterPublicRoutes(r)
+	if os.Getenv("PUBLIC_URL") == "" {
+		// Harmless locally; in a deployment every MCP client would be told
+		// to use localhost and be refused.
+		logger.Warn("PUBLIC_URL is not set: OAuth issuer and MCP resource default to localhost", "issuer", mcpAuthCfg.Issuer)
+	}
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			purgeCtx, cancelPurge := context.WithTimeout(context.Background(), time.Minute)
+			if n, err := mcpAuthStore.PurgeExpired(purgeCtx); err != nil {
+				logger.Error("oauth purge failed", "error", err)
+			} else if n > 0 {
+				logger.Info("oauth purge", "rows", n)
+			}
+			cancelPurge()
+		}
+	}()
 
 	// 7. Mount /api routes with auth + tenant middleware.
 	r.Group(func(r chi.Router) {
