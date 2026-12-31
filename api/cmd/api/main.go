@@ -21,6 +21,7 @@ import (
 	"github.com/miguel-anay/career-ops-saas/api/internal/evaluate"
 	"github.com/miguel-anay/career-ops-saas/api/internal/jobs"
 	"github.com/miguel-anay/career-ops-saas/api/internal/mcpauth"
+	"github.com/miguel-anay/career-ops-saas/api/internal/mcpserver"
 	"github.com/miguel-anay/career-ops-saas/api/internal/middleware"
 	"github.com/miguel-anay/career-ops-saas/api/internal/platform"
 	"github.com/miguel-anay/career-ops-saas/api/internal/profile"
@@ -115,6 +116,19 @@ func main() {
 			cancelPurge()
 		}
 	}()
+
+	// mcp-server: the MCP endpoint. It has its own bearer verification (MCP
+	// tokens only) and never goes through middleware.Authenticator; each tool
+	// runs as the token's user, so RLS applies as it does for the web.
+	mcpServer := mcpserver.NewServer(mcpserver.Deps{
+		Jobs:      jobs.NewService(pool),
+		Tracker:   tracker.NewService(pool),
+		Profile:   profile.NewService(pool),
+		Companies: companies.NewService(pool),
+		Evaluate:  evaluate.NewService(pool),
+		WebOrigin: cfg.WebOrigin,
+	})
+	r.Handle("/mcp", mcpserver.NewHTTPHandler(mcpServer, mcpAuthStore, mcpAuthCfg))
 
 	// 7. Mount /api routes with auth + tenant middleware.
 	r.Group(func(r chi.Router) {

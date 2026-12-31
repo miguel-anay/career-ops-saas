@@ -57,21 +57,24 @@ Decisions are written in `design.md` (D1–D7); requirements in `spec.md`.
 
 ## M3 — MCP endpoint with read tools (`api/internal/mcp/`)
 
-- [ ] T-16: Pin go-sdk v1.9.1 and confirm at that tag the names D1 relies on
+- [x] T-16: Pin go-sdk v1.9.1 and confirm at that tag the names D1 relies on
       (`StreamableHTTPOptions.Stateless`, `JSONResponse`,
       `RequestExtra.TokenInfo`). Mount `/mcp` stateless behind
       `auth.RequireBearerToken` with an MCP-token authenticator that calls
       `middleware.SetUserID`, so RLS applies as it does for the web.
-- [ ] T-17: Token separation tests: a web token on `/mcp` returns 401; an MCP
+- [x] T-17: Token separation tests: a web token on `/mcp` returns 401; an MCP
       token on `/api/*` returns 401.
-- [ ] T-18: Scope check per tool (`career:read`, `career:write`).
-- [ ] T-19: Read tools: `list_jobs`, `get_job`, `get_report`,
+- [x] T-18: Scope check per tool (`career:read`, `career:write`).
+- [x] T-19: Read tools: `list_jobs`, `get_job`, `get_report`,
       `list_applications`, `get_profile`, `list_companies`.
-- [ ] T-20: Every read tool result includes the `url` of its web screen, built
+- [x] T-20: Every read tool result includes the `url` of its web screen, built
       from the configured web origin. No credential in the URL.
-- [ ] T-21: Tenant isolation test: user A's MCP token never returns user B's
+- [x] T-21: Tenant isolation test: user A's MCP token never returns user B's
       data.
-- [ ] T-22: End-to-end against a local stack with a real MCP client.
+- [ ] T-22 (partial): End-to-end against a local stack with a real MCP client.
+      Done: the SDK's own client against the endpoint in-process, and a smoke
+      run of the built binary. Not done: Claude itself, which needs the API on
+      a public HTTPS URL.
 
 **First release ends here.** Read-only, so a hostile job posting cannot make the
 client change anything.
@@ -130,3 +133,22 @@ permissions: each gets its own commit and an independent review.
   and applies the grant's own, because whether Claude sends it there is
   unverified; a different `resource` is refused.
   New optional env var `PUBLIC_URL` (defaults to `http://localhost:<PORT>`).
+- L9 (2026-12-31): native review of M1+M2 (lenses risk, resilience,
+  reliability), consent granted by the owner. Outcome: approved, 19 advisory
+  findings, none blocking. Fixed in `1a2db45`: no cleanup of expired rows,
+  lock order in refresh rotation, silent 500s, default-deny on a malformed
+  consent body, unbounded client-supplied strings, idle connections in the
+  fetcher, IPv6 loopback, redirect_uri required at the token endpoint, IPv6
+  transition prefixes, orphan grants listed, untested expiry and stale-cache
+  paths, flow tests only reachable by hand (`make test-go-db`). Not changed,
+  by decision: a lost refresh response forces re-authorization (reuse
+  detection is required); a stale client document is never used when its
+  refetch fails (fail closed). Open, needs the owner: rate limiting is still
+  M6, and the SECURITY DEFINER functions assume the table owner bypasses RLS
+  (same assumption as the existing `auth_upsert_user`).
+- L10 (2026-12-31): M3 done in `api/internal/mcpserver/`. Route: inline.
+  16 tests; removing the endpoint scope, the per-tool scope check or the
+  untrusted posting field each fails a test. Deviation from R19: a tool whose
+  scope is missing answers with a tool error naming the scope, not HTTP 403,
+  because the scope is known only after the JSON-RPC body is read. The
+  endpoint itself requires `career:read` and answers 403 without it.
