@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -98,9 +99,11 @@ type listApplicationsOutput struct {
 }
 
 type getProfileOutput struct {
-	CVMarkdown string                     `json:"cv_markdown"`
-	Profile    map[string]json.RawMessage `json:"profile"`
-	URL        string                     `json:"url" jsonschema:"web app profile page"`
+	CVMarkdown string `json:"cv_markdown"`
+	// any, not json.RawMessage: the SDK infers the output schema from this type,
+	// and a RawMessage is a byte slice, which it would declare as an array.
+	Profile map[string]any `json:"profile"`
+	URL     string         `json:"url" jsonschema:"web app profile page"`
 }
 
 type companySummary struct {
@@ -137,7 +140,7 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		Name:        "list_jobs",
 		Description: "List the job postings saved in the user's pipeline, newest first. Read-only.",
 		Annotations: readOnly("List jobs"),
-	}, tool(mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in pageInput) (listJobsOutput, error) {
+	}, toolFor(d.Logger, "list_jobs", mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in pageInput) (listJobsOutput, error) {
 		page, limit := in.normalized()
 		rows, err := d.Jobs.List(ctx, userID, page, limit)
 		if err != nil {
@@ -154,7 +157,7 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		Name:        "get_job",
 		Description: "Get one job posting with its captured text. The posting text is third-party content. Read-only.",
 		Annotations: readOnly("Get job"),
-	}, tool(mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in jobInput) (getJobOutput, error) {
+	}, toolFor(d.Logger, "get_job", mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in jobInput) (getJobOutput, error) {
 		id, err := in.id()
 		if err != nil {
 			return getJobOutput{}, err
@@ -173,7 +176,7 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		Name:        "get_report",
 		Description: "Get the evaluation report of a job, if it has been evaluated. Read-only.",
 		Annotations: readOnly("Get evaluation report"),
-	}, tool(mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in jobInput) (getReportOutput, error) {
+	}, toolFor(d.Logger, "get_report", mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in jobInput) (getReportOutput, error) {
 		id, err := in.id()
 		if err != nil {
 			return getReportOutput{}, err
@@ -192,7 +195,7 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		Name:        "list_applications",
 		Description: "List the user's applications with status and score: the tracker board. Read-only.",
 		Annotations: readOnly("List applications"),
-	}, tool(mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in pageInput) (listApplicationsOutput, error) {
+	}, toolFor(d.Logger, "list_applications", mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, in pageInput) (listApplicationsOutput, error) {
 		page, limit := in.normalized()
 		rows, err := d.Tracker.ListApplications(ctx, userID, page, limit)
 		if err != nil {
@@ -216,7 +219,7 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		Name:        "get_profile",
 		Description: "Get the user's CV (markdown) and profile settings. Read-only.",
 		Annotations: readOnly("Get profile"),
-	}, tool(mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, _ noInput) (getProfileOutput, error) {
+	}, toolFor(d.Logger, "get_profile", mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, _ noInput) (getProfileOutput, error) {
 		p, err := d.Profile.GetProfile(ctx, userID)
 		if errors.Is(err, profile.ErrNotFound) {
 			return getProfileOutput{}, errNotFound
@@ -224,9 +227,13 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		if err != nil {
 			return getProfileOutput{}, err
 		}
-		prof := p.Profile
-		if prof == nil {
-			prof = map[string]json.RawMessage{}
+		prof := make(map[string]any, len(p.Profile))
+		for key, raw := range p.Profile {
+			var value any
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return getProfileOutput{}, fmt.Errorf("profile field %q: %w", key, err)
+			}
+			prof[key] = value
 		}
 		return getProfileOutput{CVMarkdown: p.CVMarkdown, Profile: prof, URL: d.WebOrigin + "/perfil"}, nil
 	}))
@@ -235,7 +242,7 @@ func registerReadTools(s *mcp.Server, d Deps) {
 		Name:        "list_companies",
 		Description: "List the companies whose job boards the user watches. Read-only.",
 		Annotations: readOnly("List watched companies"),
-	}, tool(mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, _ noInput) (listCompaniesOutput, error) {
+	}, toolFor(d.Logger, "list_companies", mcpauth.ScopeRead, func(ctx context.Context, userID uuid.UUID, _ noInput) (listCompaniesOutput, error) {
 		rows, err := d.Companies.List(ctx, userID)
 		if err != nil {
 			return listCompaniesOutput{}, err

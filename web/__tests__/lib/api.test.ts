@@ -91,4 +91,24 @@ describe('api fetch wrapper', () => {
     await expect(apiGet('/api/jobs')).rejects.toThrow()
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
+
+  it('a session that expires mid-visit remembers the page to return to', async () => {
+    sessionStorage.clear()
+    Object.defineProperty(global, 'window', {
+      value: { location: { href: '', pathname: '/jobs/123', search: '?tab=report' } },
+      writable: true,
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn()
+        .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+        .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+    )
+
+    const { apiGet } = await import('../../lib/api')
+    await expect(apiGet('/api/jobs/123')).rejects.toThrow()
+
+    expect((window as unknown as { location: { href: string } }).location.href).toBe('/login')
+    expect(sessionStorage.getItem('return_to')).toBe('/jobs/123?tab=report')
+  })
 })

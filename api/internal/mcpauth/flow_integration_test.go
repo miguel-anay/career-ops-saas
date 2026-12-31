@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/miguel-anay/career-ops-saas/api/internal/db"
 	"github.com/miguel-anay/career-ops-saas/api/internal/middleware"
 	"github.com/miguel-anay/career-ops-saas/api/internal/testsupport/rlsdb"
@@ -55,6 +56,7 @@ func (s stubFetcher) Fetch(_ context.Context, clientID string) (*ClientMetadata,
 
 type env struct {
 	t        *testing.T
+	admin    *pgxpool.Pool
 	store    *Store
 	router   http.Handler
 	clientID string
@@ -88,7 +90,7 @@ func newEnv(t *testing.T) *env {
 
 	tag := uuid.NewString()
 	return &env{
-		t: t, store: store, router: r,
+		t: t, admin: h.AdminPool, store: store, router: r,
 		clientID: "https://client.test/meta/" + tag,
 		userA:    h.SeedUser(ctx, t, "mcpauth-a-"+tag+"@test.invalid", "mcpauth-a-"+tag),
 		userB:    h.SeedUser(ctx, t, "mcpauth-b-"+tag+"@test.invalid", "mcpauth-b-"+tag),
@@ -417,10 +419,54 @@ func TestConnectedApps_AbandonedAuthorizationIsNotListed(t *testing.T) {
 
 func TestPurgeExpired_RemovesOnlyDeadRows(t *testing.T) {
 	e := newEnv(t)
+	ctx := context.Background()
+	count := func(query string, args ...any) int {
+		var n int
+		require.NoError(t, e.admin.QueryRow(ctx, query, args...).Scan(&n))
+		return n
+	}
+
+	// Live rows: a full token pair, a pending request and the cached client.
 	access, _ := e.tokens(e.userA)
-	_, err := e.store.PurgeExpired(context.Background())
+	liveRequest := e.startRequest()
+
+	// Dead rows, all past the grace period: a second user's access and
+	// refresh tokens and an unexchanged code pushed into the past, a request
+	// that was never answered, and a client document unused for a month.
+	deadAccess, _ := e.tokens(e.userB)
+	require.NotEmpty(t, e.approve(e.startRequest(), e.userB).Get("code"))
+	for _, stmt := range []string{
+		`UPDATE oauth_tokens SET expires_at = now() - interval '2 hours' WHERE user_id = $1`,
+		`UPDATE oauth_codes SET expires_at = now() - interval '2 hours' WHERE user_id = $1`,
+	} {
+		_, err := e.admin.Exec(ctx, stmt, e.userB)
+		require.NoError(t, err)
+	}
+	deadRequest := e.startRequest()
+	_, err := e.admin.Exec(ctx, `UPDATE oauth_requests SET expires_at = now() - interval '2 hours' WHERE id = $1`, deadRequest)
 	require.NoError(t, err)
+	deadClient := e.clientID + "-gone"
+	require.NoError(t, e.store.SaveClient(ctx, &ClientMetadata{
+		ClientID: deadClient, ClientName: "Gone", RedirectURIs: []string{testRedirect},
+	}, -31*24*time.Hour))
+
+	require.Equal(t, 2, count(`SELECT count(*) FROM oauth_tokens WHERE user_id = $1`, e.userB))
+	require.Positive(t, count(`SELECT count(*) FROM oauth_codes WHERE user_id = $1`, e.userB))
+
+	purged, err := e.store.PurgeExpired(ctx)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, purged, int64(5))
+
+	require.Zero(t, count(`SELECT count(*) FROM oauth_tokens WHERE user_id = $1`, e.userB))
+	require.Zero(t, count(`SELECT count(*) FROM oauth_codes WHERE user_id = $1`, e.userB))
+	require.Zero(t, count(`SELECT count(*) FROM oauth_requests WHERE id = $1`, deadRequest))
+	require.Zero(t, count(`SELECT count(*) FROM oauth_clients WHERE client_id = $1`, deadClient))
+	require.False(t, e.verifies(deadAccess))
+
 	require.True(t, e.verifies(access), "live tokens survive a purge")
+	require.Equal(t, 2, count(`SELECT count(*) FROM oauth_tokens WHERE user_id = $1`, e.userA))
+	require.Equal(t, 1, count(`SELECT count(*) FROM oauth_requests WHERE id = $1`, liveRequest))
+	require.Equal(t, 1, count(`SELECT count(*) FROM oauth_clients WHERE client_id = $1`, e.clientID))
 }
 
 func TestConsent_Deny(t *testing.T) {

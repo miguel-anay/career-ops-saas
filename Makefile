@@ -15,7 +15,8 @@ test-go:
 # Go tests including the database-backed ones (RLS and OAuth flow tests skip
 # without TEST_DATABASE_URL). Needs a database with all migrations applied.
 test-go-db:
-	cd api && TEST_DATABASE_URL="$${TEST_DATABASE_URL:-postgres://app_user:app_pw@localhost:5432/careerops?sslmode=disable}" go test ./... -count=1
+	@test -n "$$TEST_DATABASE_URL" || { echo "Set TEST_DATABASE_URL to a throwaway database: these tests write rows."; exit 1; }
+	cd api && go test ./... -count=1
 
 test-worker:
 	cd worker && npm test

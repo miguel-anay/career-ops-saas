@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,16 +198,21 @@ func TestMCP_RejectsRequestsWithoutAValidToken(t *testing.T) {
 		require.Contains(t, challenge, `resource_metadata="https://api.test/.well-known/oauth-protected-resource/mcp"`)
 	})
 
-	rejected := map[string]string{
-		"web JWT":          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiYSJ9.c2ln",
-		"garbage":          "cop_at_not-a-real-token",
-		"another resource": issueTokenFor(t, mcpauth.NewStore(e.h.AppPool, mcpauth.NewConfig("https://elsewhere.test", testWeb)), "https://elsewhere.test/mcp", e.userA, mcpauth.ScopeRead),
-		"write-only scope": issueToken(t, e.store, e.userA, mcpauth.ScopeWrite),
+	elsewhere := mcpauth.NewStore(e.h.AppPool, mcpauth.NewConfig("https://elsewhere.test", testWeb))
+	rejected := map[string]struct {
+		token  string
+		status int
+	}{
+		// Not a valid MCP token for this server: 401, the client must re-authorize.
+		"web JWT":          {"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiYSJ9.c2ln", http.StatusUnauthorized},
+		"garbage":          {"cop_at_not-a-real-token", http.StatusUnauthorized},
+		"another resource": {issueTokenFor(t, elsewhere, "https://elsewhere.test/mcp", e.userA, mcpauth.ScopeRead), http.StatusUnauthorized},
+		// A valid token that lacks the scope: 403.
+		"write-only scope": {issueToken(t, e.store, e.userA, mcpauth.ScopeWrite), http.StatusForbidden},
 	}
-	for name, token := range rejected {
+	for name, tc := range rejected {
 		t.Run(name, func(t *testing.T) {
-			resp := e.post(token, listToolsBody)
-			require.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, resp.StatusCode)
+			require.Equal(t, tc.status, e.post(tc.token, listToolsBody).StatusCode)
 		})
 	}
 
@@ -322,6 +328,68 @@ func TestMCP_ToolsReturnTheOwnersDataWithLinks(t *testing.T) {
 		require.NotContains(t, link, "token")
 		require.NotContains(t, link, "?")
 	}
+}
+
+// A deployment behind a reverse proxy on the same host reaches the API over
+// loopback with the public Host header. The SDK's default DNS-rebinding guard
+// would answer 403 to every such request.
+func TestMCP_WorksBehindAReverseProxyOnTheSameHost(t *testing.T) {
+	e := newEnv(t)
+	send := func(token string) int {
+		req, err := http.NewRequest(http.MethodPost, e.srv.URL, strings.NewReader(listToolsBody))
+		require.NoError(t, err)
+		req.Host = "api.career-ops.test"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	require.Equal(t, http.StatusOK, send(e.tokenA))
+	require.Equal(t, http.StatusUnauthorized, send(""), "the bearer token is still required")
+}
+
+func TestMCP_GetProfileWithAPopulatedProfile(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.h.AdminPool.Exec(context.Background(),
+		`UPDATE users SET profile_json = '{"full_name":"Ada","target_roles":["Staff Engineer","Architect"],"compensation":{"min":90000,"currency":"USD"},"remote":true,"years":12,"note":null}'::jsonb,
+		                  profile_overrides = '{"years":13}'::jsonb
+		 WHERE id = $1`, e.userA)
+	require.NoError(t, err)
+
+	prof := decode[getProfileOutput](t, e.call(e.tokenA, "get_profile", map[string]any{}))
+	require.Equal(t, "Ada", prof.Profile["full_name"])
+	require.Equal(t, []any{"Staff Engineer", "Architect"}, prof.Profile["target_roles"])
+	require.Equal(t, map[string]any{"min": float64(90000), "currency": "USD"}, prof.Profile["compensation"])
+	require.Equal(t, true, prof.Profile["remote"])
+	require.Equal(t, float64(13), prof.Profile["years"], "the user's own edits win")
+	require.Contains(t, prof.Profile, "note")
+	require.Nil(t, prof.Profile["note"])
+}
+
+func TestToolWrapper_LogsTheCauseOfInternalErrors(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	req := &mcp.CallToolRequest{Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{
+		UserID: uuid.NewString(), Scopes: []string{mcpauth.ScopeRead},
+	}}}
+	run := func(err error) {
+		_, _, _ = toolFor(logger, "get_job", mcpauth.ScopeRead, func(context.Context, uuid.UUID, noInput) (string, error) {
+			return "", err
+		})(context.Background(), req, noInput{})
+	}
+
+	run(errNotFound)
+	run(userError("job_id must be a UUID"))
+	require.Empty(t, buf.String(), "expected outcomes are not logged as errors")
+
+	run(errors.New("pool timeout"))
+	require.Contains(t, buf.String(), "pool timeout")
+	require.Contains(t, buf.String(), `"tool":"get_job"`)
 }
 
 func TestMCP_TenantIsolationOnEveryTool(t *testing.T) {

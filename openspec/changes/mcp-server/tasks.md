@@ -160,3 +160,18 @@ permissions: each gets its own commit and an independent review.
   (`EmailIngestButtons.test.tsx`). Not checked in a browser: no Google
   credentials are available to this session, so the sign-in round trip was
   exercised only through component tests.
+- L12 (2026-12-31): native review of `1a2db45..8066559` (lenses risk,
+  resilience, reliability), consent granted by the owner. Outcome: approved,
+  12 advisory findings. Two were defects, fixed with a failing test first:
+  `get_profile` failed output validation for any profile with data (the
+  field was a `json.RawMessage` map, which the SDK declares as arrays), and
+  the SDK's loopback Host guard answered 403 to every request arriving
+  through a reverse proxy on the same host. Also fixed: tool failures are
+  now logged with tool and user, server instructions mark all job and
+  company text as third-party, `make test-go-db` refuses to run without
+  `TEST_DATABASE_URL`, exact 401/403 per rejected token, purge and
+  session-expiry tests. Not changed: `oauth_purge_expired` and the lock
+  order live in migration 009 itself, which is correct only because 009 has
+  never been applied outside this branch; a database that already ran an
+  earlier 009 must re-apply `db/oauth_functions.sql`. Purge is unbatched
+  (fine at this size, revisit in M6).

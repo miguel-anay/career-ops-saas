@@ -127,6 +127,7 @@ func main() {
 		Companies: companies.NewService(pool),
 		Evaluate:  evaluate.NewService(pool),
 		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
 	})
 	r.Handle("/mcp", mcpserver.NewHTTPHandler(mcpServer, mcpAuthStore, mcpAuthCfg))
 
