@@ -213,3 +213,20 @@ permissions: each gets its own commit and an independent review.
     `npm test` 236 passed, plus `store-evaluation-real-db` 3 passed against
     Postgres; web `vitest` 96 passed; the 7 pgTAP suites pass after
     re-running every migration in order.
+- L15 (2027-01-01): independent verification and native review (lenses risk,
+  reliability; approved and acknowledged) of the M5 commits.
+  - Fixed: `ErrInvalidURL` had changed the error text of `POST /api/jobs`;
+    `add_job` trimmed the URL where the web does not; `save_evaluation`,
+    `update_application` and `update_profile` were annotated as
+    non-destructive although they replace what the user had.
+  - Deploy order: apply migration 010 before the new worker runs. The shared
+    repository writes `reports.origin` for every evaluation, so against an
+    unmigrated database the existing `evaluate-job` would delete the old
+    report and fail to insert the new one.
+  - Left for later, not defects of this change: `save` is several statements
+    without a transaction, so two jobs for one posting can interleave
+    (pre-existing; `store-evaluation` makes it easier to hit);
+    `save_evaluation` has no per-user cap (M6, rate limits); the rubric drift
+    test skips when the worker sources are absent; the model-name limit is
+    100 runes in the API and 100 UTF-16 units in the worker.
+

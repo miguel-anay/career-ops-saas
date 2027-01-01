@@ -85,11 +85,13 @@ type saveEvaluationOutput struct {
 	URL   string `json:"url" jsonschema:"web app page where the report appears once stored"`
 }
 
-// writes marks a tool that changes the user's data. idempotent says whether
-// repeating the same call leaves the same state.
-func writes(title string, idempotent bool) *mcp.ToolAnnotations {
-	closed, destructive := false, false
-	return &mcp.ToolAnnotations{Title: title, IdempotentHint: idempotent, DestructiveHint: &destructive, OpenWorldHint: &closed}
+// writes marks a tool that changes the user's data. overwrites says whether
+// it replaces something the user had (the MCP "destructive" hint): a client
+// that confirms destructive calls then asks the user first, which matters
+// because the text these tools are fed can come from a job posting.
+func writes(title string, overwrites bool) *mcp.ToolAnnotations {
+	closed := false
+	return &mcp.ToolAnnotations{Title: title, IdempotentHint: true, DestructiveHint: &overwrites, OpenWorldHint: &closed}
 }
 
 // spends is writes for a tool that also makes the server fetch pages or run

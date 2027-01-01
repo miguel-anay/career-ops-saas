@@ -273,14 +273,22 @@ func TestMCP_ListsReadAndWriteTools(t *testing.T) {
 				Name        string `json:"name"`
 				Description string `json:"description"`
 				Annotations struct {
-					ReadOnlyHint bool `json:"readOnlyHint"`
+					ReadOnlyHint    bool  `json:"readOnlyHint"`
+					DestructiveHint *bool `json:"destructiveHint"`
 				} `json:"annotations"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	// The tools that replace something the user had say so, so that a client
+	// can ask before calling them.
+	overwriting := map[string]bool{"save_evaluation": true, "update_application": true, "update_profile": true}
 	var readOnly, writing []string
 	for _, tool := range out.Result.Tools {
+		if !tool.Annotations.ReadOnlyHint {
+			require.NotNil(t, tool.Annotations.DestructiveHint, tool.Name)
+			require.Equal(t, overwriting[tool.Name], *tool.Annotations.DestructiveHint, tool.Name)
+		}
 		// R30: the description says whether the tool changes data, and the
 		// annotation agrees with it.
 		if tool.Annotations.ReadOnlyHint {
