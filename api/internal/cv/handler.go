@@ -15,9 +15,6 @@ import (
 	"github.com/miguel-anay/career-ops-saas/api/internal/platform"
 )
 
-// maxRawCVLength caps the accepted raw CV body size (100KB).
-const maxRawCVLength = 100 * 1024
-
 // Servicer is the interface that handlers depend on.
 type Servicer interface {
 	EnqueuePDFGeneration(ctx context.Context, userID, jobID uuid.UUID) (string, error)

@@ -126,6 +126,8 @@ func main() {
 		Profile:   profile.NewService(pool),
 		Companies: companies.NewService(pool),
 		Evaluate:  evaluate.NewService(pool),
+		Scan:      scan.NewService(pool),
+		CV:        cv.NewService(pool),
 		WebOrigin: cfg.WebOrigin,
 		Logger:    logger,
 	})

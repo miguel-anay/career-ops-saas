@@ -18,12 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/miguel-anay/career-ops-saas/api/internal/companies"
+	"github.com/miguel-anay/career-ops-saas/api/internal/cv"
 	"github.com/miguel-anay/career-ops-saas/api/internal/db"
 	"github.com/miguel-anay/career-ops-saas/api/internal/evaluate"
 	"github.com/miguel-anay/career-ops-saas/api/internal/jobs"
 	"github.com/miguel-anay/career-ops-saas/api/internal/mcpauth"
 	"github.com/miguel-anay/career-ops-saas/api/internal/middleware"
 	"github.com/miguel-anay/career-ops-saas/api/internal/profile"
+	"github.com/miguel-anay/career-ops-saas/api/internal/scan"
 	"github.com/miguel-anay/career-ops-saas/api/internal/testsupport/rlsdb"
 	"github.com/miguel-anay/career-ops-saas/api/internal/tracker"
 )
@@ -34,7 +36,7 @@ const (
 	testClient = "https://client.test/meta/mcpserver"
 )
 
-var readToolNames = []string{"get_job", "get_profile", "get_report", "list_applications", "list_companies", "list_jobs"}
+var readToolNames = []string{"get_evaluation_brief", "get_job", "get_profile", "get_report", "list_applications", "list_companies", "list_jobs"}
 
 type env struct {
 	t      *testing.T
@@ -61,6 +63,8 @@ func newEnv(t *testing.T) *env {
 		Profile:   profile.NewService(h.AppPool),
 		Companies: companies.NewService(h.AppPool),
 		Evaluate:  evaluate.NewService(h.AppPool),
+		Scan:      scan.NewService(h.AppPool),
+		CV:        cv.NewService(h.AppPool),
 		WebOrigin: testWeb,
 	})
 	srv := httptest.NewServer(NewHTTPHandler(server, store, cfg))
@@ -260,7 +264,7 @@ func TestMCP_IsStateless(t *testing.T) {
 	}
 }
 
-func TestMCP_ListsOnlyReadOnlyTools(t *testing.T) {
+func TestMCP_ListsReadAndWriteTools(t *testing.T) {
 	e := newEnv(t)
 	resp := e.post(e.tokenA, listToolsBody)
 	var out struct {
@@ -275,13 +279,21 @@ func TestMCP_ListsOnlyReadOnlyTools(t *testing.T) {
 		} `json:"result"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
-	var names []string
+	var readOnly, writing []string
 	for _, tool := range out.Result.Tools {
-		names = append(names, tool.Name)
-		require.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
-		require.NotEmpty(t, tool.Description, tool.Name)
+		// R30: the description says whether the tool changes data, and the
+		// annotation agrees with it.
+		if tool.Annotations.ReadOnlyHint {
+			readOnly = append(readOnly, tool.Name)
+			require.Contains(t, tool.Description, "Read-only.", tool.Name)
+			require.NotContains(t, tool.Description, "Changes data", tool.Name)
+		} else {
+			writing = append(writing, tool.Name)
+			require.Contains(t, tool.Description, "Changes data", tool.Name)
+		}
 	}
-	require.ElementsMatch(t, readToolNames, names)
+	require.ElementsMatch(t, readToolNames, readOnly)
+	require.ElementsMatch(t, writeToolNames, writing)
 }
 
 func TestMCP_ToolsReturnTheOwnersDataWithLinks(t *testing.T) {
@@ -439,7 +451,7 @@ func TestMCP_WorksWithTheSDKClient(t *testing.T) {
 
 	tools, err := session.ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, len(readToolNames))
+	require.Len(t, tools.Tools, len(readToolNames)+len(writeToolNames))
 
 	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_jobs", Arguments: map[string]any{}})
 	require.NoError(t, err)

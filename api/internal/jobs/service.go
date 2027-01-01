@@ -21,6 +21,10 @@ import (
 // belongs to a different user.
 var ErrNotFound = errors.New("not found")
 
+// ErrInvalidURL is returned by AddManual for a URL it does not accept. Its
+// text is safe to show to the caller.
+var ErrInvalidURL = errors.New("invalid url")
+
 // Service contains business logic for the jobs domain.
 type Service struct {
 	pool *pgxpool.Pool
@@ -107,12 +111,12 @@ func lookupAllowedHost(hostname string) (string, bool) {
 // enqueues fetch-job-content if the host is in the SSRF allowlist.
 func (s *Service) AddManual(ctx context.Context, userID uuid.UUID, rawURL string) (*db.Job, error) {
 	if !strings.HasPrefix(rawURL, "https://") {
-		return nil, fmt.Errorf("URL must start with https://")
+		return nil, fmt.Errorf("%w: URL must start with https://", ErrInvalidURL)
 	}
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid URL: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
 	}
 
 	platformID := detectPlatform(parsed.Hostname())

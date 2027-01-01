@@ -103,6 +103,10 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"blocks_json": report.BlocksJson,
 		"content_md":  report.ContentMd,
+		// Who wrote the evaluation: "server" or "client" (the user's own
+		// model, through MCP), and the model name a client reported.
+		"origin": report.Origin,
+		"model":  report.Model.String,
 	})
 }
 

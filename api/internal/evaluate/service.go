@@ -103,40 +103,9 @@ func (s *Service) EnqueueEvaluation(ctx context.Context, userID, jobID uuid.UUID
 	month := time.Now().UTC().Format("2006-01")
 
 	err := platform.WithTenantTx(ctx, s.pool, userID, func(q *db.Queries) error {
-		// 1. Check job exists and belongs to user (RLS guarantees tenant isolation).
-		job, err := q.GetJobByID(ctx, jobID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return fmt.Errorf("get job: %w", err)
-		}
-		if job.UserID != userID {
-			return ErrNotFound
-		}
-
-		// 2. Guard CV and job-content presence, in that order, BEFORE the
-		// usage-limit check and enqueue — both would otherwise waste an
-		// evaluation slot and LLM tokens on an evaluation that can't run.
-		user, err := q.GetUserByID(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("get user: %w", err)
-		}
-		if isBlank(user.CvMarkdown) {
-			return ErrCVMissing
-		}
-		if isBlank(job.ScrapedContent) {
-			return ErrJobContentMissing
-		}
-
-		// 2b. Guard posting age against the user's own opt-in scoring_rules
-		// (a no-op when unset or when the posting date is unknown — this
-		// never blocks evaluation unless the user explicitly configured it).
-		if sr := extractScoringRules(user.ProfileJson, user.ProfileOverrides); sr != nil && sr.MaxPostingAgeDays != nil && job.ReceivedAt.Valid {
-			ageDays := int(time.Since(job.ReceivedAt.Time).Hours() / 24)
-			if ageDays > *sr.MaxPostingAgeDays {
-				return ErrStalePosting
-			}
+		// 1-2. The job is the user's and there is something to evaluate.
+		if _, _, err := evaluable(ctx, q, userID, jobID); err != nil {
+			return err
 		}
 
 		// 3. Check usage limit for free plan.
@@ -176,6 +145,47 @@ func (s *Service) EnqueueEvaluation(ctx context.Context, userID, jobID uuid.UUID
 	}
 
 	return queueID.String(), nil
+}
+
+// evaluable returns the user's job and user row when an evaluation of that
+// job can run, and otherwise the error that says why not. It is the guard
+// shared by the server-side evaluation and the brief handed to an MCP client,
+// so both refuse the same cases.
+func evaluable(ctx context.Context, q *db.Queries, userID, jobID uuid.UUID) (db.Job, db.User, error) {
+	// The job exists and belongs to the user (RLS guarantees tenant isolation).
+	job, err := q.GetJobByID(ctx, jobID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return db.Job{}, db.User{}, ErrNotFound
+		}
+		return db.Job{}, db.User{}, fmt.Errorf("get job: %w", err)
+	}
+	if job.UserID != userID {
+		return db.Job{}, db.User{}, ErrNotFound
+	}
+
+	// CV and job content, in that order: without either, an evaluation has
+	// nothing to compare.
+	user, err := q.GetUserByID(ctx, userID)
+	if err != nil {
+		return db.Job{}, db.User{}, fmt.Errorf("get user: %w", err)
+	}
+	if isBlank(user.CvMarkdown) {
+		return db.Job{}, db.User{}, ErrCVMissing
+	}
+	if isBlank(job.ScrapedContent) {
+		return db.Job{}, db.User{}, ErrJobContentMissing
+	}
+
+	// Posting age against the user's own opt-in scoring_rules: a no-op when
+	// unset or when the posting date is unknown.
+	if sr := extractScoringRules(user.ProfileJson, user.ProfileOverrides); sr != nil && sr.MaxPostingAgeDays != nil && job.ReceivedAt.Valid {
+		ageDays := int(time.Since(job.ReceivedAt.Time).Hours() / 24)
+		if ageDays > *sr.MaxPostingAgeDays {
+			return db.Job{}, db.User{}, ErrStalePosting
+		}
+	}
+	return job, user, nil
 }
 
 // isBlank reports whether a nullable string column is NULL or contains only
