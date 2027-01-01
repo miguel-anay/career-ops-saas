@@ -138,7 +138,7 @@ func TestMCP_AddJob(t *testing.T) {
 	other := decode[addJobOutput](t, w.call(w.writeA, "add_job", map[string]any{"url": "https://unknown.test/" + uuid.NewString()}))
 	require.Equal(t, 0, w.queued("fetch-job-content", "job_id", other.ID))
 
-	for _, bad := range []string{"", "http://www.linkedin.com/jobs/view/1", "javascript:alert(1)", "not a url"} {
+	for _, bad := range []string{"", "http://www.linkedin.com/jobs/view/1", "javascript:alert(1)", "not a url", " " + url} {
 		r := w.call(w.writeA, "add_job", map[string]any{"url": bad})
 		require.True(t, r.IsError, bad)
 		require.Equal(t, "url must be a valid https URL", r.text(), bad)
@@ -348,4 +348,18 @@ func TestMCP_GetReportSaysWhoWroteIt(t *testing.T) {
 
 	_, err = w.h.AdminPool.Exec(ctx, `UPDATE reports SET origin = 'someone' WHERE user_id = $1`, w.userA)
 	require.Error(t, err, "the column only takes the two known origins")
+}
+
+// Known limit, pinned so that it changes on purpose: the endpoint itself
+// requires career:read, so a token granted career:write alone is refused
+// before any tool runs.
+func TestMCP_WriteOnlyTokenIsRefusedByTheEndpoint(t *testing.T) {
+	w := newWriteEnv(t)
+	token := issueToken(t, w.store, w.userA, mcpauth.ScopeWrite)
+	before := w.snapshot()
+
+	resp := w.post(token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trigger_scan","arguments":{}}}`)
+	require.Equal(t, 403, resp.StatusCode)
+	require.Contains(t, resp.Header.Get("WWW-Authenticate"), "insufficient_scope")
+	require.Equal(t, before, w.snapshot())
 }

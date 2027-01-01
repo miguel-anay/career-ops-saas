@@ -25,6 +25,13 @@ var ErrNotFound = errors.New("not found")
 // text is safe to show to the caller.
 var ErrInvalidURL = errors.New("invalid url")
 
+// invalidURL is an ErrInvalidURL that keeps its own text: the web handler
+// returns that text to the client, and it must not change.
+type invalidURL string
+
+func (e invalidURL) Error() string        { return string(e) }
+func (e invalidURL) Is(target error) bool { return target == ErrInvalidURL }
+
 // Service contains business logic for the jobs domain.
 type Service struct {
 	pool *pgxpool.Pool
@@ -111,12 +118,12 @@ func lookupAllowedHost(hostname string) (string, bool) {
 // enqueues fetch-job-content if the host is in the SSRF allowlist.
 func (s *Service) AddManual(ctx context.Context, userID uuid.UUID, rawURL string) (*db.Job, error) {
 	if !strings.HasPrefix(rawURL, "https://") {
-		return nil, fmt.Errorf("%w: URL must start with https://", ErrInvalidURL)
+		return nil, invalidURL("URL must start with https://")
 	}
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
+		return nil, invalidURL(fmt.Sprintf("invalid URL: %v", err))
 	}
 
 	platformID := detectPlatform(parsed.Hostname())

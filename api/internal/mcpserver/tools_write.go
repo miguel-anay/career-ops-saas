@@ -109,7 +109,7 @@ func registerWriteTools(s *mcp.Server, d Deps) {
 			"a posting from another site is saved without text and cannot be evaluated until it has some. Adding the same URL twice keeps one job.",
 		Annotations: spends("Add job"),
 	}, toolFor(d.Logger, "add_job", mcpauth.ScopeWrite, func(ctx context.Context, userID uuid.UUID, in addJobInput) (addJobOutput, error) {
-		j, err := d.Jobs.AddManual(ctx, userID, strings.TrimSpace(in.URL))
+		j, err := d.Jobs.AddManual(ctx, userID, in.URL)
 		if errors.Is(err, jobs.ErrInvalidURL) {
 			return addJobOutput{}, userError("url must be a valid https URL")
 		}
@@ -249,7 +249,8 @@ func registerWriteTools(s *mcp.Server, d Deps) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "save_evaluation",
 		Description: "Store an evaluation you wrote from get_evaluation_brief as the report of that job. Changes data: " +
-			"it replaces the job's existing report and score, and moves the job to Evaluated. It does not use the server's model or the user's evaluation quota.",
+			"it replaces the job's existing report and score, sets its application back to Evaluated and clears the application's notes. " +
+			"It does not use the server's model or the user's evaluation quota.",
 		Annotations: writes("Save evaluation", true),
 	}, toolFor(d.Logger, "save_evaluation", mcpauth.ScopeWrite, func(ctx context.Context, userID uuid.UUID, in saveEvaluationInput) (saveEvaluationOutput, error) {
 		id, err := jobInput{JobID: in.JobID}.id()
