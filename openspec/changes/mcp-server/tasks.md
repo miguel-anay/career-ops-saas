@@ -89,17 +89,20 @@ client change anything.
 
 ## M5 — Write tools
 
-- [ ] T-26: `add_job`, `update_application`, `update_profile`.
-- [ ] T-27: `get_evaluation_brief` (rubric, CV, profile, job text marked
+- [x] T-26: `add_job`, `update_application`, `update_profile`. (`c38c132`)
+- [x] T-27: `get_evaluation_brief` (rubric, CV, profile, job text marked
       untrusted) and `save_evaluation` (validates shape, stores the report with
       its origin, returns `url`). No server LLM call; tests prove
       `save_evaluation` does not consume the free evaluation limit and that the
       server-side evaluate endpoint still does. Per D6: `store-evaluation`
       worker job reusing the existing parser and repository, plus a migration
-      for the report origin.
-- [ ] T-27b: `trigger_scan`. Same service as the web, input guards unchanged.
-- [ ] T-28: Tool descriptions state which tools spend money or change data.
-- [ ] T-29: CV input over MCP as text (markdown), feeding the existing ingestion.
+      for the report origin. (`31d27a9`, `c38c132`, worker and web commits)
+- [x] T-27b: `trigger_scan`. Same service as the web, input guards unchanged.
+      (`c38c132`)
+- [x] T-28: Tool descriptions state which tools spend money or change data.
+      (`c38c132`)
+- [x] T-29: CV input over MCP as text (markdown), feeding the existing
+      ingestion: `submit_cv`. (`c38c132`)
 
 ## M6 — Operations
 
@@ -181,3 +184,49 @@ permissions: each gets its own commit and an independent review.
   after 009 had run. Reproduced in a throwaway database; 009 now revokes
   everything on the OAuth tables before granting, so re-running in order
   restores the intended privileges.
+- L14 (2026-12-31): PR #70 merged. M5 done on `feat/71-mcp-write-tools`
+  (issue #71) at the owner's request, ahead of the "M3 used against real
+  clients" condition above: no real client has connected yet, so the write
+  tools are as unproven against one as the read tools. Route: inline.
+  - `get_evaluation_brief` needs `career:read`, not `career:write`: it only
+    reads what `get_job` and `get_profile` already return, plus the rubric.
+  - The rubric is the worker's static system prompt, copied to
+    `api/internal/evaluate/rubric.md`; `TestRubric_MatchesTheWorkersPrompt`
+    fails when the two drift.
+  - `save_evaluation` takes the client's declared score as the application
+    score, also when the text cannot be split into blocks.
+  - The CV emptiness and size guards moved from the web handler into
+    `cv.Service.EnqueueIngest`, so the MCP tool gets them; the handler keeps
+    its own, so the web's responses are unchanged.
+  - Found by the real-database test of `store-evaluation`: the worker
+    repository built the application row from the payload, and row-level
+    security on `applications` only checks its own `user_id`, so a payload
+    naming another user's job created a cross-tenant application that then
+    blocked the owner's evaluation. The row is now selected from the user's
+    own job. This also hardens the existing `evaluate-job`.
+  - Deploy step: the `store-evaluation` queue has to be registered once per
+    environment with `make pgboss-install`; until then `save_evaluation`
+    answers "internal error".
+  - Open: a token granted `career:write` alone cannot call `/mcp`, whose
+    endpoint requires `career:read`. Plan gating (D7) is still not built.
+  - Checks: `go test ./...` with `TEST_DATABASE_URL` all `ok`; worker
+    `npm test` 236 passed, plus `store-evaluation-real-db` 3 passed against
+    Postgres; web `vitest` 96 passed; the 7 pgTAP suites pass after
+    re-running every migration in order.
+- L15 (2027-01-01): independent verification and native review (lenses risk,
+  reliability; approved and acknowledged) of the M5 commits.
+  - Fixed: `ErrInvalidURL` had changed the error text of `POST /api/jobs`;
+    `add_job` trimmed the URL where the web does not; `save_evaluation`,
+    `update_application` and `update_profile` were annotated as
+    non-destructive although they replace what the user had.
+  - Deploy order: apply migration 010 before the new worker runs. The shared
+    repository writes `reports.origin` for every evaluation, so against an
+    unmigrated database the existing `evaluate-job` would delete the old
+    report and fail to insert the new one.
+  - Left for later, not defects of this change: `save` is several statements
+    without a transaction, so two jobs for one posting can interleave
+    (pre-existing; `store-evaluation` makes it easier to hit);
+    `save_evaluation` has no per-user cap (M6, rate limits); the rubric drift
+    test skips when the worker sources are absent; the model-name limit is
+    100 runes in the API and 100 UTF-16 units in the worker.
+

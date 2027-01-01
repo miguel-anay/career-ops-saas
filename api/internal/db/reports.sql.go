@@ -13,7 +13,7 @@ import (
 )
 
 const getReportByApplicationID = `-- name: GetReportByApplicationID :one
-SELECT id, user_id, application_id, content_md, blocks_json, created_at FROM reports
+SELECT id, user_id, application_id, content_md, blocks_json, created_at, origin, model FROM reports
 WHERE application_id = $1
 LIMIT 1
 `
@@ -28,6 +28,8 @@ func (q *Queries) GetReportByApplicationID(ctx context.Context, applicationID uu
 		&i.ContentMd,
 		&i.BlocksJson,
 		&i.CreatedAt,
+		&i.Origin,
+		&i.Model,
 	)
 	return i, err
 }
@@ -40,7 +42,7 @@ INSERT INTO reports (
   blocks_json
 ) VALUES (
   $1, $2, $3, $4
-) RETURNING id, user_id, application_id, content_md, blocks_json, created_at
+) RETURNING id, user_id, application_id, content_md, blocks_json, created_at, origin, model
 `
 
 type InsertReportParams struct {
@@ -65,6 +67,8 @@ func (q *Queries) InsertReport(ctx context.Context, arg InsertReportParams) (Rep
 		&i.ContentMd,
 		&i.BlocksJson,
 		&i.CreatedAt,
+		&i.Origin,
+		&i.Model,
 	)
 	return i, err
 }

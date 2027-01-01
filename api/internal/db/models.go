@@ -339,6 +339,8 @@ type Report struct {
 	ContentMd     string          `json:"content_md"`
 	BlocksJson    json.RawMessage `json:"blocks_json"`
 	CreatedAt     time.Time       `json:"created_at"`
+	Origin        string          `json:"origin"`
+	Model         sql.NullString  `json:"model"`
 }
 
 type ScanRun struct {

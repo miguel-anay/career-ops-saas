@@ -26,7 +26,7 @@
  * domain object.
  *
  * @typedef {object} EvaluationRepository
- * @property {(userId: string, jobId: string, evaluation: import('../domain/Evaluation.mjs').Evaluation) => Promise<void>} save
+ * @property {(userId: string, jobId: string, evaluation: import('../domain/Evaluation.mjs').Evaluation, options?: {origin?: 'server' | 'client', model?: string | null, countUsage?: boolean}) => Promise<void>} save
  */
 
 export {};

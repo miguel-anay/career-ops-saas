@@ -8,6 +8,7 @@ import express from 'express'
 import { start, registerWorker } from './lib/queue.mjs'
 import { handleScanCompany } from './jobs/scan.mjs'
 import { handleEvaluateJob } from './jobs/evaluate.mjs'
+import { handleStoreEvaluation } from './jobs/store-evaluation.mjs'
 import { handleGeneratePDF } from './jobs/pdf.mjs'
 import { handleIngestCV } from './jobs/ingest-cv.mjs'
 import { handleIngestEmail } from './jobs/ingest-email.mjs'
@@ -33,6 +34,11 @@ async function main() {
     teamSize: 5,
   })
   console.log('[worker] Registered handler: evaluate-job')
+
+  await registerWorker('store-evaluation', handleStoreEvaluation, {
+    teamSize: 5,
+  })
+  console.log('[worker] Registered handler: store-evaluation')
 
   await registerWorker('generate-pdf', handleGeneratePDF, {
     teamSize: 3,

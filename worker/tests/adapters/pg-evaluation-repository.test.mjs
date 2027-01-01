@@ -61,6 +61,9 @@ describe('PgEvaluationRepository.save', () => {
     expect(reportParams[1]).toBe('app-uuid')
     expect(reportParams[2]).toBe('raw markdown content')
     expect(JSON.parse(reportParams[3])).toEqual(blocks)
+    // A server evaluation unless the caller says otherwise.
+    expect(reportSql).toContain('origin, model')
+    expect(reportParams.slice(4)).toEqual(['server', null])
 
     // 4. UPSERT usage
     const [usageUserId, usageSql, usageParams] = fakeTenantQuery.mock.calls[3]
@@ -100,5 +103,53 @@ describe('PgEvaluationRepository.save', () => {
     const [, , reportParams] = fakeTenantQuery.mock.calls[2]
     expect(reportParams[2]).toBe('garbled text')
     expect(JSON.parse(reportParams[3])).toEqual({ parse_error: true, raw: 'garbled text' })
+  })
+
+  it('client evaluation: records origin and model, and leaves usage alone', async () => {
+    const fakeTenantQuery = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [{ id: 'app-uuid-3' }] }) // UPSERT applications
+      .mockResolvedValueOnce({ rows: [] }) // DELETE stale reports
+      .mockResolvedValueOnce({ rows: [{ id: 'report-uuid-3' }] }) // INSERT reports
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE jobs
+
+    const repository = new PgEvaluationRepository({ tenantQuery: fakeTenantQuery })
+    const evaluation = Evaluation.fromBlocks([{ label: 'Role Fit', content: 'Strong' }], 3.5, 'client markdown')
+
+    await repository.save('user-3', 'job-3', evaluation, { origin: 'client', model: 'some-model-1', countUsage: false })
+
+    expect(fakeTenantQuery).toHaveBeenCalledTimes(4)
+    for (const [, sql] of fakeTenantQuery.mock.calls) {
+      expect(sql).not.toContain('usage')
+    }
+
+    const [, , appParams] = fakeTenantQuery.mock.calls[0]
+    expect(appParams).toEqual(['user-3', 'job-3', 3.5, null])
+
+    const [, reportSql, reportParams] = fakeTenantQuery.mock.calls[2]
+    expect(reportSql).toContain('INSERT INTO reports')
+    expect(reportParams.slice(4)).toEqual(['client', 'some-model-1'])
+
+    const [, jobsSql, jobsParams] = fakeTenantQuery.mock.calls[3]
+    expect(jobsSql).toContain("UPDATE jobs SET status = 'evaluated'")
+    expect(jobsParams).toEqual(['job-3', 'user-3'])
+  })
+
+  it('a job that is not the user\'s: throws and writes nothing else', async () => {
+    // Under row-level security the INSERT ... SELECT FROM jobs finds no job
+    // and returns no row.
+    const fakeTenantQuery = vi.fn().mockResolvedValueOnce({ rows: [] })
+
+    const repository = new PgEvaluationRepository({ tenantQuery: fakeTenantQuery })
+    const evaluation = Evaluation.fromBlocks([{ label: 'Role Fit', content: 'Strong' }], 4, 'text')
+
+    await expect(repository.save('user-4', 'job-of-someone-else', evaluation)).rejects.toThrow(
+      'evaluation not stored: job job-of-someone-else does not exist for this user'
+    )
+
+    expect(fakeTenantQuery).toHaveBeenCalledTimes(1)
+    const [, appSql] = fakeTenantQuery.mock.calls[0]
+    expect(appSql).toContain('FROM jobs j')
+    expect(appSql).toContain('j.user_id = $1::uuid')
   })
 })

@@ -2,6 +2,7 @@ package evaluate_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -285,4 +286,37 @@ func TestGetReport_NotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	svc.AssertExpectations(t)
+}
+
+// The report page shows who wrote the evaluation, so the response carries it.
+func TestGetReport_SaysWhoWroteIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		report    db.Report
+		wantModel string
+	}{
+		"server evaluation": {db.Report{Origin: "server"}, ""},
+		"client evaluation": {db.Report{Origin: "client", Model: sql.NullString{String: "some-model-1", Valid: true}}, "some-model-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := &MockService{}
+			h := evaluate.NewHandler(svc)
+			userID, jobID := uuid.New(), uuid.New()
+			report := tc.report
+			report.ContentMd = "# Report"
+			report.BlocksJson = json.RawMessage(`[]`)
+			svc.On("GetReport", mock.Anything, userID, jobID).Return(&report, nil)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/jobs/"+jobID.String()+"/report", nil)
+			req = req.WithContext(middleware.SetUserID(newChiCtx(map[string]string{"id": jobID.String()}), userID))
+			rec := httptest.NewRecorder()
+			h.GetReport(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.Equal(t, tc.report.Origin, body["origin"])
+			require.Equal(t, tc.wantModel, body["model"])
+			require.Equal(t, "# Report", body["content_md"])
+		})
+	}
 }

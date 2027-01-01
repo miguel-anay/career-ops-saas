@@ -81,11 +81,16 @@ const mockCV = {
   expires_at: '2026-06-02T00:00:00Z',
 }
 
-function mockGetFor({ job = mockJob, hasReport = false, hasCV = false } = {}) {
+function mockGetFor({
+  job = mockJob,
+  hasReport = false,
+  hasCV = false,
+  report = mockReport as Record<string, unknown>,
+} = {}) {
   mockApiGet.mockImplementation((path: string) => {
     if (path === '/api/jobs/job-1') return Promise.resolve(job)
     if (path === '/api/jobs/job-1/report') {
-      return hasReport ? Promise.resolve(mockReport) : Promise.reject(new Error('404'))
+      return hasReport ? Promise.resolve(report) : Promise.reject(new Error('404'))
     }
     if (path === '/api/jobs/job-1/cv') {
       return hasCV ? Promise.resolve(mockCV) : Promise.reject(new Error('404'))
@@ -153,6 +158,32 @@ describe('Job detail page (app/jobs/[id]/page.tsx)', () => {
     })
 
     expect(screen.getByRole('button', { name: /regenerate cv/i })).toBeTruthy()
+  })
+
+  it.each([
+    ['a server evaluation', { origin: 'server', model: '' }, 'Evaluated by career-ops'],
+    ['a report from before origins were recorded', {}, 'Evaluated by career-ops'],
+    ['a client evaluation', { origin: 'client', model: 'some-model-1' }, 'Evaluated by your assistant (some-model-1)'],
+    ['a client evaluation with no model name', { origin: 'client', model: '' }, 'Evaluated by your assistant'],
+  ])('says who wrote %s', async (_name, fields, expected) => {
+    mockGetFor({ job: mockEvaluatedJob, hasReport: true, report: { ...mockReport, ...fields } })
+
+    render(<JobDetailPage />)
+
+    const origin = await screen.findByTestId('report-origin')
+    expect(origin.textContent).toBe(expected)
+  })
+
+  it('shows the text of a report whose blocks could not be parsed', async () => {
+    mockGetFor({
+      job: mockEvaluatedJob,
+      hasReport: true,
+      report: { blocks_json: { parse_error: true, raw: 'free text' }, content_md: 'free text', origin: 'client', model: '' },
+    })
+
+    render(<JobDetailPage />)
+
+    expect(await screen.findByText('free text')).toBeTruthy()
   })
 
   it('renders expandable report blocks and toggles content on click', async () => {

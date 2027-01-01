@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,17 @@ var ErrNoPDFPath = errors.New("PDF not yet generated")
 
 // ErrUsageLimitExceeded is returned when the user has reached their free plan ingestion limit.
 var ErrUsageLimitExceeded = errors.New("ingestion limit reached for free plan")
+
+// maxRawCVLength caps the accepted raw CV size (100KB).
+const maxRawCVLength = 100 * 1024
+
+// ErrRawCVRequired and ErrRawCVTooLarge are the input guards of EnqueueIngest.
+// They live in the service so that every caller (the web handler, the MCP
+// tool) gets the same ones.
+var (
+	ErrRawCVRequired = errors.New("raw_cv is required")
+	ErrRawCVTooLarge = errors.New("raw_cv exceeds maximum length")
+)
 
 const freePlanIngestLimit = 5
 
@@ -236,6 +248,12 @@ type ingestCVPayload struct {
 // in the worker. See apply-progress for the Seam-C note: T-102 (worker
 // handleIngestCV) must NOT also increment usage, or counts would double.
 func (s *Service) EnqueueIngest(ctx context.Context, userID uuid.UUID, rawCV string) (uuid.UUID, error) {
+	if strings.TrimSpace(rawCV) == "" {
+		return uuid.Nil, ErrRawCVRequired
+	}
+	if len(rawCV) > maxRawCVLength {
+		return uuid.Nil, ErrRawCVTooLarge
+	}
 	month := time.Now().UTC().Format("2006-01")
 
 	var runID uuid.UUID

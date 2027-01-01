@@ -26,8 +26,19 @@ interface ReportBlock {
 }
 
 interface Report {
+  // An array of blocks, or a `{ parse_error, raw }` object when the text
+  // could not be split; the page then falls back to `content_md`.
   blocks_json: ReportBlock[] | null
   content_md: string | null
+  // Who wrote the evaluation: the server's model, or the user's own
+  // assistant through the MCP server. Absent on older API responses.
+  origin?: 'server' | 'client'
+  model?: string
+}
+
+function reportOrigin(report: Report): string {
+  if (report.origin !== 'client') return 'Evaluated by career-ops'
+  return report.model ? `Evaluated by your assistant (${report.model})` : 'Evaluated by your assistant'
 }
 
 interface CVResponse {
@@ -236,8 +247,11 @@ export default function JobDetailPage() {
       {/* Report blocks */}
       {report && (
         <div className="space-y-3">
-          <h2 className="text-lg font-semibold">Evaluation Report</h2>
-          {report.blocks_json && report.blocks_json.length > 0 ? (
+          <div>
+            <h2 className="text-lg font-semibold">Evaluation Report</h2>
+            <p data-testid="report-origin" className="text-sm text-muted-foreground">{reportOrigin(report)}</p>
+          </div>
+          {Array.isArray(report.blocks_json) && report.blocks_json.length > 0 ? (
             report.blocks_json.map((block, i) => {
               const key = String(i)
               const label = block.label || BLOCK_LABELS[String.fromCharCode(65 + i)] || `Block ${i + 1}`

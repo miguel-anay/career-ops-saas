@@ -119,7 +119,10 @@ CREATE TABLE reports (
   application_id uuid        NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
   content_md     text        NOT NULL,
   blocks_json    jsonb       NOT NULL,
-  created_at     timestamptz NOT NULL DEFAULT now()
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  -- 010: 'server' (worker evaluation) or 'client' (stored through MCP)
+  origin         text        NOT NULL DEFAULT 'server' CHECK (origin IN ('server', 'client')),
+  model          text
 );
 CREATE INDEX idx_reports_application ON reports(application_id);
 
