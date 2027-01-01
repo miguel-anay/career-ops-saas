@@ -1,3 +1,4 @@
+import { ConnectedApps } from '@/features/connected-apps/ConnectedApps'
 import { EmailIngestButtons } from '@/features/email-ingest/EmailIngestButtons'
 
 export default function ConfiguracionPage() {
@@ -12,6 +13,15 @@ export default function ConfiguracionPage() {
           </p>
         </div>
         <EmailIngestButtons />
+      </section>
+      <section className="space-y-3">
+        <div>
+          <h2 className="font-semibold">Aplicaciones conectadas</h2>
+          <p className="text-sm text-muted-foreground">
+            Asistentes de IA con acceso a tu cuenta por MCP. Revocar el acceso tiene efecto inmediato.
+          </p>
+        </div>
+        <ConnectedApps />
       </section>
     </div>
   )

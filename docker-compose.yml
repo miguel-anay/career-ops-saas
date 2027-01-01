@@ -34,6 +34,7 @@ services:
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY}
       R2_BUCKET: careerops-pdfs
       WEB_ORIGIN: http://localhost:3000
+      PUBLIC_URL: http://localhost:8080
       PORT: "8080"
     ports:
       - "8080:8080"

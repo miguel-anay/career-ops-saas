@@ -19,6 +19,9 @@ type Config struct {
 	R2Bucket           string
 	Port               string
 	WebOrigin          string
+	// PublicURL is the base URL clients reach this API at. It is the OAuth
+	// issuer and the base of the MCP resource URL (PublicURL + "/mcp").
+	PublicURL string
 }
 
 // Load reads configuration from environment variables.
@@ -37,12 +40,17 @@ func Load() (*Config, error) {
 		R2Bucket:           os.Getenv("R2_BUCKET"),
 		Port:               os.Getenv("PORT"),
 		WebOrigin:          os.Getenv("WEB_ORIGIN"),
+		PublicURL:          os.Getenv("PUBLIC_URL"),
 	}
 
 	if cfg.Port == "" {
 		cfg.Port = ":8080"
 	} else if cfg.Port[0] != ':' {
 		cfg.Port = ":" + cfg.Port
+	}
+
+	if cfg.PublicURL == "" {
+		cfg.PublicURL = "http://localhost" + cfg.Port
 	}
 
 	var missing []string
