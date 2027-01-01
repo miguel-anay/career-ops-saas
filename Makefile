@@ -39,6 +39,7 @@ test-rls:
 	docker compose exec -T postgres psql -U careerops -d careerops -f /docker-entrypoint-initdb.d/007_profile_persistence.sql 2>/dev/null || true
 	docker compose exec -T postgres psql -U careerops -d careerops -f /docker-entrypoint-initdb.d/008_article_digests.sql 2>/dev/null || true
 	docker compose exec -T postgres psql -U careerops -d careerops -f /docker-entrypoint-initdb.d/009_oauth.sql 2>/dev/null || true
+	docker compose exec -T postgres psql -U careerops -d careerops -f /docker-entrypoint-initdb.d/010_report_origin.sql 2>/dev/null || true
 	docker compose exec -T postgres psql -U careerops -d careerops -c "CREATE EXTENSION IF NOT EXISTS pgtap;" 2>/dev/null || true
 	docker compose exec -T -e PGPASSWORD=app_pw postgres pg_prove -U app_user -d careerops /db/tests/rls_test.sql
 	docker compose exec -T -e PGPASSWORD=app_pw postgres pg_prove -U app_user -d careerops /db/tests/cv_ingestions_rls.test.sql
