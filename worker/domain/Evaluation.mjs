@@ -71,6 +71,18 @@ export class Evaluation {
     return Evaluation.#build({ parse_error: true, raw: rawText }, null, contentMd, true)
   }
 
+  /**
+   * The same evaluation with another overall score. Used when the score is
+   * declared by whoever wrote the evaluation (an MCP client) instead of read
+   * from the text, so that it survives a text the parser could not split.
+   *
+   * @param {number | null} score
+   * @returns {Evaluation}
+   */
+  withScore(score) {
+    return Evaluation.#build(this.#blocks, score, this.#contentMd, this.#isParseError)
+  }
+
   get blocks() {
     return this.#blocks
   }
