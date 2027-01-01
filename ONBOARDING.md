@@ -51,6 +51,7 @@ docker compose up                    # levantar todo (postgres + api + worker + 
 make test-all                        # Go + worker + web unit tests
 make test-rls                        # pgTAP RLS (Docker, corre como app_user)
 make pgboss-install                  # provisionar el schema pg-boss v10 (admin) + grants
+                                     # volver a correrlo cuando se agrega una cola (p. ej. store-evaluation)
 cd db && sqlc generate               # regenerar tipos Go desde db/queries/
 ```
 

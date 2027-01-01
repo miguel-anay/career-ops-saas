@@ -90,15 +90,18 @@ requirement is testable; the decision behind it is in `design.md`.
 
 ## Write tools (M5)
 
-- **R26.** `add_job`, `update_application`, `update_profile` and
-  `trigger_scan` require `career:write` and go through the same services and
-  input guards as the web.
+- **R26.** `add_job`, `update_application`, `update_profile`, `trigger_scan`
+  and `submit_cv` (the CV as markdown or plain text) require `career:write`
+  and go through the same services and input guards as the web.
 - **R27.** `get_evaluation_brief(job_id)` returns the rubric, the user's CV and
   profile, and the job text marked untrusted. It fails with the web's existing
-  errors when the CV or the job content is missing.
-- **R28.** `save_evaluation(job_id, content_md, score)` rejects a job that is
-  not the user's, a score outside 0–5, empty content and content over 64 KiB.
-  Otherwise it enqueues storage and returns the report `url`.
+  errors when the CV or the job content is missing. It is read-only and needs
+  `career:read`.
+- **R28.** `save_evaluation(job_id, content_md, score, model?)` requires
+  `career:write` and rejects a job that is not the user's, a score outside
+  0–5, empty content and content over 64 KiB. Otherwise it enqueues storage
+  and returns the report `url`. The declared score becomes the application
+  score.
 - **R29.** A stored client evaluation records origin `client` and the reported
   model name, does not increment `usage`, and is shown with its origin on the
   report page. The server-side evaluate endpoint keeps its free limit.

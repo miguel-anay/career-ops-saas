@@ -71,6 +71,7 @@ internal/
 ## Node.js Worker — `worker/`
 
 Entry: `index.mjs` — boots pg-boss, registers three job types:
+- `store-evaluation` → `jobs/store-evaluation.mjs` — stores an evaluation written by the user's own model through the MCP tool `save_evaluation`; no model call, no usage increment
 - `scan-company` → `jobs/scan.mjs` — fetches job listings from ATS providers
 - `evaluate-job` → `jobs/evaluate.mjs` — calls Anthropic (`lib/anthropic.mjs`)
 - `generate-pdf` → `jobs/pdf.mjs` — renders CV PDF with Playwright
